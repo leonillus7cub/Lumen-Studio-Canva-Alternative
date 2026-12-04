@@ -1,0 +1,16 @@
+# Licensed fonts stay on your own computer only
+public/fonts/private
+.env
+.env.*
+!.env.example
+node_modules
+.next
+tsconfig.tsbuildinfo
+public/fonts/custom/gothamrnd_*
+public/fonts/custom/Cambria.ttf
+
+# Desktop app source (built separately into Lumen-Setup.exe)
+desktop
+
+# Windows installer is too large for a web deploy; host it separately
+public/download

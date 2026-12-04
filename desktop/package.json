@@ -1,0 +1,34 @@
+{
+  "name": "lumen-desktop",
+  "productName": "Lumen Studio",
+  "version": "1.0.0",
+  "description": "Lumen Studio desktop app. Saves designs to Documents\\Lumen.",
+  "main": "main.js",
+  "author": "Lumen Studio",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "app.lumenstudio.desktop",
+    "productName": "Lumen Studio",
+    "artifactName": "Lumen-Setup.${ext}",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "offline.html", "build/icon.png"],
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lumen Studio"
+    }
+  }
+}

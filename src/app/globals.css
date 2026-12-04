@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f6f5fb;
+  --foreground: #1d1b33;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+.scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #d6d3e4; border-radius: 8px; }
+.scroll-thin::-webkit-scrollbar-track { background: transparent; }
+
+.zoom-slider { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 4px; background: #d6d3e4; outline: none; }
+.zoom-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid #c9c3e6; box-shadow: 0 1px 4px rgba(15,23,42,.25); cursor: pointer; }
+.zoom-slider::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid #c9c3e6; box-shadow: 0 1px 4px rgba(15,23,42,.25); cursor: pointer; }
+
+/* Hover messages (components/Tooltips.tsx) */
+@keyframes lumen-tip-in { from { opacity: 0; transform: translate(-50%, 3px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes lumen-tip-in-up { from { opacity: 0; transform: translate(-50%, calc(-100% + 3px)); } to { opacity: 1; transform: translate(-50%, -100%); } }
+.lumen-tip { animation: lumen-tip-in 120ms ease-out both; }
+.lumen-tip.lumen-tip-up { animation-name: lumen-tip-in-up; }

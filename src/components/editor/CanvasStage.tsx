@@ -1,0 +1,949 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cancelPreview } from "@/lib/animate";
+import { Lock, Unlock, CopyPlus, Trash2, Ellipsis, RotateCw, Move } from "lucide-react";
+import { Stage, Layer, Rect, Group, Text, TextPath, Ellipse, Line, Arrow, Path, Image as KImage, Transformer } from "react-konva";
+import Konva from "konva";
+import { loadPrivateFonts } from "@/lib/fonts";
+import { useEditor } from "@/lib/store";
+import { stageHandle } from "@/lib/stageRef";
+import { shapePathData } from "@/lib/shapes";
+import { chartPrims, coverRect, frameOf, konvaGradient, placeholderPrims, svgPrims, tablePrims } from "@/lib/prims";
+import { uploadImage } from "@/lib/storage";
+import { KonvaPrims } from "./Prims";
+import { fillFrame, imageSize } from "./helpers";
+import { makeImage } from "@/lib/elements";
+import type { Page, DesignElement, ImageElement, ShapeElement, TextElement, FrameElement, SvgElement, ChartElement, TableElement } from "@/lib/types";
+
+function useHtmlImage(src: string) {
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!src) return setImg(null);
+    const i = new window.Image();
+    if (!src.startsWith("data:") && !src.startsWith("blob:")) i.crossOrigin = "anonymous";
+    i.onload = () => setImg(i);
+    i.src = src;
+  }, [src]);
+  return img;
+}
+
+function ImageNode({ el }: { el: ImageElement }) {
+  const img = useHtmlImage(el.src);
+  const ref = useRef<Konva.Image>(null);
+  const f = el.filters;
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || !img) return;
+    if (f && (f.brightness || f.contrast || f.blur || f.grayscale)) {
+      node.cache({ pixelRatio: 1 });
+    } else {
+      node.clearCache();
+    }
+    node.getLayer()?.batchDraw();
+  }, [img, f, el.width, el.height, el.crop]);
+  const filters: ((d: ImageData) => void)[] = [];
+  if (f?.brightness) filters.push(Konva.Filters.Brighten);
+  if (f?.contrast) filters.push(Konva.Filters.Contrast);
+  if (f?.blur) filters.push(Konva.Filters.Blur);
+  if (f?.grayscale) filters.push(Konva.Filters.Grayscale);
+  return (
+    <KImage
+      ref={ref}
+      image={img ?? undefined}
+      width={el.width}
+      height={el.height}
+      cornerRadius={el.cornerRadius}
+      crop={el.crop}
+      filters={filters}
+      brightness={f?.brightness ?? 0}
+      contrast={f?.contrast ?? 0}
+      blurRadius={f?.blur ?? 0}
+    />
+  );
+}
+
+function ShapeNode({ el }: { el: ShapeElement }) {
+  const dash = el.dash ? [el.strokeWidth * 2.5, el.strokeWidth * 1.5] : undefined;
+  const common = { fill: el.fill, stroke: el.stroke, strokeWidth: el.strokeWidth, dash, lineJoin: "round" as const };
+  switch (el.type) {
+    case "rect":
+      return <Rect width={el.width} height={el.height} cornerRadius={el.cornerRadius} {...common} {...konvaGradient(el.gradient, el.width, el.height)} />;
+    case "circle":
+      return (
+        <Ellipse
+          x={el.width / 2}
+          y={el.height / 2}
+          radiusX={el.width / 2}
+          radiusY={el.height / 2}
+          {...common}
+          {...konvaGradient(el.gradient, el.width, el.height, -el.width / 2, -el.height / 2)}
+        />
+      );
+    case "line":
+      return <Line points={[0, 0, el.width, 0]} stroke={el.stroke} strokeWidth={el.strokeWidth} dash={dash} lineCap={el.dash ? "butt" : "round"} hitStrokeWidth={30} />;
+    case "arrow":
+      return (
+        <Arrow
+          points={[0, 0, el.width, 0]}
+          stroke={el.stroke}
+          fill={el.stroke}
+          strokeWidth={el.strokeWidth}
+          dash={dash}
+          pointerAtBeginning={!!el.arrowStart}
+          pointerLength={el.strokeWidth * 2.5}
+          pointerWidth={el.strokeWidth * 2.5}
+          lineCap="round"
+          hitStrokeWidth={30}
+        />
+      );
+    default: {
+      // "path" plus legacy "triangle" / "star" elements
+      const kind = el.type === "path" ? el.kind : el.type;
+      return <Path data={shapePathData({ ...el, kind })} fillRule="evenodd" {...common} {...konvaGradient(el.gradient, el.width, el.height)} />;
+    }
+  }
+}
+
+/** Invisible box so thin icons and charts are easy to click. */
+const HitBox = ({ w, h }: { w: number; h: number }) => <Rect width={w} height={h} fill="rgba(0,0,0,0)" />;
+
+function SvgNode({ el }: { el: SvgElement }) {
+  const prims = useMemo(() => svgPrims(el), [el]);
+  return (
+    <>
+      <HitBox w={el.width} h={el.height} />
+      <Group scaleX={el.width / el.vbW} scaleY={el.height / el.vbH} listening={false}>
+        <KonvaPrims prims={prims} />
+      </Group>
+    </>
+  );
+}
+
+function ChartNode({ el }: { el: ChartElement }) {
+  const prims = useMemo(() => chartPrims(el), [el]);
+  return (
+    <>
+      <HitBox w={el.width} h={el.height} />
+      <KonvaPrims prims={prims} />
+    </>
+  );
+}
+
+function TableNode({ el }: { el: TableElement }) {
+  const prims = useMemo(() => tablePrims(el), [el]);
+  return (
+    <>
+      <HitBox w={el.width} h={el.height} />
+      <KonvaPrims prims={prims} />
+    </>
+  );
+}
+
+function FrameNode({ el, adjusting, highlight, zoom }: { el: FrameElement; adjusting: boolean; highlight: boolean; zoom: number }) {
+  const img = useHtmlImage(el.src ?? "");
+  const g = useMemo(() => frameOf(el), [el]);
+  const clip = useMemo(() => (typeof Path2D !== "undefined" ? new Path2D(g.clip) : null), [g.clip]);
+  const iw = el.imgW || img?.naturalWidth || 1;
+  const ih = el.imgH || img?.naturalHeight || 1;
+  const cover = img ? coverRect(g.win, iw, ih, el.imgZoom, el.focusX, el.focusY) : null;
+  const { updateElement, checkpoint } = useEditor.getState();
+  const clampDrag = (node: Konva.Node) => {
+    if (!cover) return { fx: 0.5, fy: 0.5 };
+    const ex = g.win.w - cover.width;
+    const ey = g.win.h - cover.height;
+    const fx = ex ? Math.min(1, Math.max(0, (node.x() - g.win.x) / ex)) : 0.5;
+    const fy = ey ? Math.min(1, Math.max(0, (node.y() - g.win.y) / ey)) : 0.5;
+    node.x(g.win.x + ex * fx);
+    node.y(g.win.y + ey * fy);
+    return { fx, fy };
+  };
+  return (
+    <>
+      <HitBox w={el.width} h={el.height} />
+      <KonvaPrims prims={g.back} />
+      {adjusting && img && cover && <KImage image={img} {...cover} opacity={0.3} listening={false} />}
+      <Group
+        clipFunc={() => (clip ? [clip] : undefined)}
+        ref={(node) => {
+          // Bounds = the frame window, not the (larger) image hidden by the clip
+          if (!node) return;
+          const box = { x: g.win.x, y: g.win.y, width: g.win.w, height: g.win.h };
+          const n = node as unknown as { getClientRect: (c?: { skipTransform?: boolean; relativeTo?: Konva.Container }) => typeof box; _transformedRect: (r: typeof box, rel?: Konva.Container) => typeof box };
+          n.getClientRect = (c = {}) => (c.skipTransform ? box : n._transformedRect(box, c.relativeTo));
+        }}
+      >
+        {img && cover ? (
+          <KImage
+            image={img}
+            {...cover}
+            draggable={adjusting}
+            onDragStart={(e) => {
+              e.cancelBubble = true;
+              checkpoint();
+            }}
+            onDragMove={(e) => {
+              e.cancelBubble = true;
+              clampDrag(e.target);
+            }}
+            onDragEnd={(e) => {
+              e.cancelBubble = true;
+              const { fx, fy } = clampDrag(e.target);
+              updateElement(el.id, { focusX: fx, focusY: fy } as Partial<FrameElement>, false);
+            }}
+          />
+        ) : (
+          <KonvaPrims prims={placeholderPrims(g.win, el.kind && ["polaroid", "stamp", "film", "phone", "tablet", "laptop", "browser"].includes(el.kind) ? "#d9d6e6" : el.color)} />
+        )}
+      </Group>
+      <KonvaPrims prims={g.front} />
+      {(highlight || adjusting) && <Path data={g.clip} stroke="#7c5cff" strokeWidth={3 / zoom} dash={adjusting ? [8 / zoom, 5 / zoom] : undefined} listening={false} />}
+    </>
+  );
+}
+
+/** Width of the text on one line per paragraph (capped at the page width), plus a hair for italic overhang. */
+const measurer = typeof window !== "undefined" ? new Konva.Text({}) : null;
+export function fitTextWidth(el: TextElement, maxW: number) {
+  if (!measurer) return el.width;
+  measurer.setAttrs({
+    text: el.text || " ",
+    fontFamily: el.fontFamily,
+    fontSize: el.fontSize,
+    fontStyle: el.fontStyle,
+    letterSpacing: el.letterSpacing,
+    lineHeight: el.lineHeight,
+    width: undefined,
+    wrap: "none",
+  });
+  return Math.min(maxW, Math.ceil(measurer.width() + Math.max(2, el.fontSize * 0.04)));
+}
+
+/** The text as displayed: case and list markers are display-only, the stored text is untouched. */
+export function displayText(el: TextElement) {
+  let t = el.text;
+  if (el.textCase === "upper") t = t.toUpperCase();
+  else if (el.textCase === "lower") t = t.toLowerCase();
+  else if (el.textCase === "title") t = t.toLowerCase().replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
+  if (el.list) t = t.split("\n").map((l, i) => (el.list === "bullet" ? "\u2022 " : `${i + 1}. `) + l).join("\n");
+  return t;
+}
+
+function TextNode({ el, hidden }: { el: TextElement; hidden: boolean }) {
+  const text = displayText(el);
+  const k = (el.effectIntensity ?? 50) / 100;
+  const ec = el.effectColor || "#7c5cff";
+  const fx = el.effect ?? "none";
+  const common = {
+    text,
+    fontFamily: el.fontFamily,
+    fontSize: el.fontSize,
+    fontStyle: el.fontStyle,
+    textDecoration: el.textDecoration,
+    align: el.align,
+    lineHeight: el.lineHeight,
+    letterSpacing: el.letterSpacing,
+  };
+  const w = el.width;
+  const u = Math.max(1, el.fontSize * 0.06); // unit scaled to the font
+  const opacity = hidden ? 0 : 1;
+
+  // curved text: a single line laid on an arc
+  if (el.curve && measurer) {
+    measurer.setAttrs({ ...common, text: text.replace(/\n/g, " "), width: undefined, wrap: "none" });
+    const tw = Math.max(10, measurer.width());
+    const theta = Math.max(0.05, (Math.abs(el.curve) / 100) * Math.PI * 1.6);
+    const r = tw / theta;
+    const chord = 2 * r * Math.sin(theta / 2);
+    const sag = r * (1 - Math.cos(theta / 2));
+    const x0 = w / 2 - chord / 2, x1 = w / 2 + chord / 2;
+    const up = el.curve > 0;
+    const lift = Math.max(0, (el.height - (sag + el.fontSize * 0.9)) / 2); // keep the arc centred in its box
+    const y0 = (up ? sag + el.fontSize * 0.85 : el.fontSize * 0.85) + lift;
+    const data = `M ${x0} ${y0} A ${r} ${r} 0 ${theta > Math.PI ? 1 : 0} ${up ? 1 : 0} ${x1} ${y0}`;
+    const pathProps = { data, text: common.text, fontFamily: el.fontFamily, fontSize: el.fontSize, fontStyle: el.fontStyle, letterSpacing: el.letterSpacing, textBaseline: "alphabetic" };
+    return <TextPath {...pathProps} fill={el.fill} opacity={opacity} {...fxProps(fx, el, k, ec, u)} />;
+  }
+
+  const layers: React.ReactNode[] = [];
+  const copy = (key: string, extra: Record<string, unknown>) => <Text key={key} {...common} width={w} listening={false} opacity={opacity} {...extra} />;
+  if (fx === "background") layers.push(<Rect key="bg" width={w} height={el.height} fill={ec} cornerRadius={el.fontSize * 0.2 * k * 2} opacity={opacity} listening={false} />);
+  if (fx === "echo") {
+    layers.push(copy("e2", { x: u * 5 * k * 2, y: u * 5 * k * 2, fill: ec, opacity: opacity * 0.35 }));
+    layers.push(copy("e1", { x: u * 2.5 * k * 2, y: u * 2.5 * k * 2, fill: ec, opacity: opacity * 0.6 }));
+  }
+  if (fx === "glitch") {
+    layers.push(copy("g1", { x: -u * 1.5 * k * 2, fill: "#00e5ff" }));
+    layers.push(copy("g2", { x: u * 1.5 * k * 2, fill: "#ff2bd6" }));
+  }
+  if (fx === "splice") layers.push(copy("s1", { x: u * 2.5 * k * 2, y: u * 2.5 * k * 2, fill: ec }));
+  layers.push(
+    <Text key="main" {...common} width={w} fill={el.fill} opacity={opacity} {...fxProps(fx, el, k, ec, u)} />,
+  );
+  return <>{layers}</>;
+}
+
+/** Konva props that turn a text node into the chosen effect (shadow / stroke / fill). */
+function fxProps(fx: string, el: TextElement, k: number, ec: string, u: number): Record<string, unknown> {
+  switch (fx) {
+    case "drop":
+      return { shadowColor: ec, shadowBlur: u * 3 * k * 2, shadowOffset: { x: u * 2.5 * k * 2, y: u * 2.5 * k * 2 }, shadowOpacity: 0.7 };
+    case "glow":
+      return { shadowColor: ec, shadowBlur: u * 9 * k * 2, shadowOffset: { x: 0, y: 0 }, shadowOpacity: 1 };
+    case "outline":
+      return { stroke: ec, strokeWidth: u * 1.2 * k * 2, fillAfterStrokeEnabled: false, lineJoin: "round" };
+    case "hollow":
+      return { fill: "rgba(0,0,0,0)", stroke: el.fill, strokeWidth: Math.max(1, u * 0.7 * k * 2), lineJoin: "round" };
+    case "neon":
+      return { fill: "#ffffff", stroke: ec, strokeWidth: u * 0.5, shadowColor: ec, shadowBlur: u * 10 * k * 2, shadowOffset: { x: 0, y: 0 }, shadowOpacity: 1 };
+    case "splice":
+      return { fill: "rgba(0,0,0,0)", stroke: el.fill, strokeWidth: Math.max(1, u * 0.7), lineJoin: "round" };
+    default:
+      return {};
+  }
+}
+
+const SNAP = 8;
+
+/** Page container under a screen point (the pages are separate canvases). */
+function pageAt(clientX: number, clientY: number): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>("[data-page]")) {
+    const r = el.getBoundingClientRect();
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return el;
+  }
+  return null;
+}
+
+/** Floating picture of the dragged element, shown while it travels outside its own page. */
+const ghost: { img: HTMLImageElement | null; dx: number; dy: number } = { img: null, dx: 0, dy: 0 };
+function showGhost(node: Konva.Node, clientX: number, clientY: number) {
+  if (!ghost.img) {
+    const stage = node.getStage()!;
+    const box = node.getClientRect(); // screen px relative to the stage container
+    const cr = stage.container().getBoundingClientRect();
+    const img = document.createElement("img");
+    img.src = node.toDataURL({ pixelRatio: 1 });
+    Object.assign(img.style, { position: "fixed", pointerEvents: "none", zIndex: "120", opacity: "0.85", width: box.width + "px", height: box.height + "px", filter: "drop-shadow(0 6px 16px rgba(15,23,42,.25))" });
+    ghost.dx = cr.left + box.x - clientX;
+    ghost.dy = cr.top + box.y - clientY;
+    document.body.appendChild(img);
+    ghost.img = img;
+  }
+  ghost.img.style.left = clientX + ghost.dx + "px";
+  ghost.img.style.top = clientY + ghost.dy + "px";
+  ghost.img.style.display = "block";
+}
+function hideGhost(remove = false) {
+  if (!ghost.img) return;
+  if (remove) {
+    ghost.img.remove();
+    ghost.img = null;
+  } else ghost.img.style.display = "none";
+}
+
+export default function CanvasStage({ page, readOnly = false }: { page: Page; readOnly?: boolean }) {
+  const design = useEditor((s) => s.design)!;
+  const zoom = useEditor((s) => s.zoom);
+  const activePageId = useEditor((s) => s.activePageId);
+  const isActive = activePageId === page.id;
+  const selectedIds = useEditor((s) => (s.activePageId === page.id ? s.selectedIds : EMPTY));
+  const editingTextId = useEditor((s) => s.editingTextId);
+  const { select, updateElement, setEditingText, checkpoint, updatePage } = useEditor.getState();
+  const stageRef = useRef<Konva.Stage>(null);
+  const trRef = useRef<Konva.Transformer>(null);
+  const [guides, setGuides] = useState<{ v: number | null; h: number | null }>({ v: null, h: null });
+  const [dropFrame, setDropFrame] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const hoverId = useEditor((s) => s.hoverId);
+  const draggingRef = useRef(false);
+  const frameEditId = useEditor((s) => s.frameEditId);
+  const elements = page.elements;
+  const pageLocked = !!page.locked;
+
+  useEffect(() => {
+    const st = stageRef.current;
+    if (st) stageHandle.stages.set(page.id, st);
+    return () => {
+      stageHandle.stages.delete(page.id);
+    };
+  }, [page.id]);
+  useEffect(() => {
+    stageHandle.zoom = zoom;
+  }, [zoom]);
+
+  // Keep canvas memory in check on every device: cap the pixel density (phones/retina screens would otherwise
+  // use 4× the memory) and shrink the canvases of pages that are scrolled far out of view.
+  const visibleRef = useRef(true);
+  const fitPixels = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const cssArea = Math.max(1, stage.width() * stage.height());
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const ratio = visibleRef.current ? Math.max(0.5, Math.min(dpr, 2, Math.sqrt(12_000_000 / cssArea))) : 0.15;
+    stage.getLayers().forEach((l) => {
+      if (l.getCanvas().getPixelRatio() !== ratio) {
+        l.getCanvas().setPixelRatio(ratio);
+        l.getHitCanvas().setPixelRatio(visibleRef.current ? 1 : 0.15);
+        l.batchDraw();
+      }
+    });
+  }, []);
+  useEffect(() => {
+    fitPixels();
+  }, [zoom, page.id, fitPixels, elements.length]);
+  useEffect(() => {
+    const host = stageRef.current?.container().parentElement;
+    if (!host || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      ([en]) => {
+        visibleRef.current = en.isIntersecting;
+        fitPixels();
+      },
+      { rootMargin: "800px" }
+    );
+    io.observe(host);
+    return () => io.disconnect();
+  }, [fitPixels]);
+
+  // Attach transformer to selected nodes
+  useEffect(() => {
+    const stage = stageRef.current;
+    const tr = trRef.current;
+    if (!stage || !tr) return;
+    const nodes = selectedIds
+      .map((id) => stage.findOne("#" + id))
+      .filter((n): n is Konva.Node => !!n && !elements.find((e) => e.id === n.id())?.locked);
+    tr.nodes(editingTextId || pageLocked || frameEditId ? [] : nodes);
+    tr.getLayer()?.batchDraw();
+  }, [selectedIds, elements, editingTextId, pageLocked, frameEditId]);
+
+  // Redraw once web fonts finish loading so text measures correctly
+  const [fontsTick, setFontsTick] = useState(0);
+  useEffect(() => {
+    loadPrivateFonts();
+    const bump = () => setFontsTick((n) => n + 1);
+    window.addEventListener("lumen-fonts-changed", bump);
+    return () => window.removeEventListener("lumen-fonts-changed", bump);
+  }, []);
+  useEffect(() => {
+    const used = Array.from(new Set(elements.filter((e) => e.type === "text").map((e) => `${(e as TextElement).fontStyle.replace("normal", "")} 48px "${(e as TextElement).fontFamily}"`.trim())));
+    Promise.all(used.map((f) => document.fonts.load(f).catch(() => []))).then(() => {
+      stageRef.current?.find("Text").forEach((t) => (t as Konva.Text).fontFamily((t as Konva.Text).fontFamily()));
+      stageRef.current?.batchDraw();
+    });
+  }, [elements, fontsTick]);
+
+  const onSelect = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>, id: string) => {
+    e.cancelBubble = true;
+    if (pageLocked) return select([], page.id);
+    const st = useEditor.getState();
+    // Paste copied style onto the clicked element
+    if (st.styleClip) {
+      const target = elements.find((x) => x.id === id);
+      if (target && target.type === st.styleClip.type) updateElement(id, st.styleClip.style);
+      st.setStyleClip(null);
+    }
+    const multi = e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey;
+    const cur = st.activePageId === page.id ? st.selectedIds : [];
+    if (multi) select(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id], page.id);
+    else if (!cur.includes(id)) select([id], page.id);
+    else if (!isActive) select(cur, page.id);
+  };
+
+  /** Topmost frame under the pointer (design coordinates), ignoring `skip`. */
+  const frameAtPointer = (skip?: string) => {
+    const stage = stageRef.current;
+    const pos = stage?.getPointerPosition();
+    if (!stage || !pos) return null;
+    const layer = stage.getLayers()[0];
+    for (const el of [...elements].reverse()) {
+      if (el.type !== "frame" || el.id === skip || el.hidden || el.locked) continue;
+      const node = stage.findOne("#" + el.id);
+      if (!node) continue;
+      const box = node.getClientRect({ relativeTo: layer });
+      const x = pos.x / zoom;
+      const y = pos.y / zoom;
+      if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) return el as FrameElement;
+    }
+    return null;
+  };
+
+  const onDragMove = (e: Konva.KonvaEventObject<DragEvent>, el: DesignElement) => {
+    if (e.target !== e.currentTarget) return;
+    const ev = e.evt as unknown as MouseEvent;
+    const over = ev?.clientX !== undefined ? pageAt(ev.clientX, ev.clientY) : null;
+    const outside = !over || over.dataset.page !== page.id;
+    if (outside) {
+      // Travelling to another page: show a floating copy that isn't clipped by this page's edges
+      showGhost(e.target, ev.clientX, ev.clientY);
+      e.target.opacity(0);
+      document.querySelectorAll<HTMLElement>("[data-page]").forEach((d) => (d.dataset.dropTarget = d === over ? "1" : ""));
+      setGuides({ v: null, h: null });
+      return;
+    }
+    hideGhost();
+    e.target.opacity(el.opacity);
+    document.querySelectorAll<HTMLElement>("[data-page]").forEach((d) => (d.dataset.dropTarget = ""));
+    if (el.type === "image") {
+      const f = frameAtPointer(el.id);
+      setDropFrame(f ? f.id : null);
+      if (f) return setGuides({ v: null, h: null });
+    }
+    const node = e.target;
+    const box = node.getClientRect({ relativeTo: node.getLayer()! });
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    let v: number | null = null;
+    let h: number | null = null;
+    for (const target of [0, design.width / 2, design.width]) {
+      for (const edge of [box.x, cx, box.x + box.width]) {
+        if (Math.abs(edge - target) < SNAP / zoom) {
+          node.x(node.x() + (target - edge));
+          v = target;
+        }
+      }
+    }
+    for (const target of [0, design.height / 2, design.height]) {
+      for (const edge of [box.y, cy, box.y + box.height]) {
+        if (Math.abs(edge - target) < SNAP / zoom) {
+          node.y(node.y() + (target - edge));
+          h = target;
+        }
+      }
+    }
+    setGuides({ v, h });
+  };
+
+  const onDragEnd = (e: Konva.KonvaEventObject<DragEvent>, el: DesignElement) => {
+    if (e.target !== e.currentTarget) return;
+    setGuides({ v: null, h: null });
+    hideGhost(true);
+    e.target.opacity(el.opacity);
+    document.querySelectorAll<HTMLElement>("[data-page]").forEach((d) => (d.dataset.dropTarget = ""));
+    const ev = e.evt as unknown as MouseEvent;
+    const over = ev?.clientX !== undefined ? pageAt(ev.clientX, ev.clientY) : null;
+    if (over && over.dataset.page && over.dataset.page !== page.id) {
+      const target = useEditor.getState().design?.pages.find((p) => p.id === over.dataset.page);
+      if (target && !target.locked) {
+        // Dropped on another page: move it there (Alt or Ctrl copies), keeping it where it was let go
+        const src = stageRef.current!.container().getBoundingClientRect();
+        const dst = over.getBoundingClientRect();
+        const nx = (src.left + e.target.x() * zoom - dst.left) / zoom;
+        const ny = (src.top + e.target.y() * zoom - dst.top) / zoom;
+        const ids = selectedIds.includes(el.id) ? selectedIds : [el.id];
+        const copy = ev.altKey || ev.ctrlKey || ev.metaKey;
+        e.target.position({ x: el.x, y: el.y });
+        useEditor.getState().transferElements(ids, target.id, { dx: nx - el.x, dy: ny - el.y }, copy);
+        return;
+      }
+    }
+    if (!over) {
+      // Let go outside every page: put it back
+      hideGhost(true);
+    }
+    if (el.type === "image" && dropFrame) {
+      // Dropped an image onto a frame: the frame takes the picture, the loose image goes away
+      const target = dropFrame;
+      setDropFrame(null);
+      const img = el as ImageElement;
+      imageSize(img.src).then(({ w, h }) => {
+        updatePage(
+          (p) => ({
+            ...p,
+            elements: p.elements
+              .filter((x) => x.id !== el.id)
+              .map((x) => (x.id === target ? ({ ...x, src: img.src, imgW: w, imgH: h, focusX: 0.5, focusY: 0.5, imgZoom: 1 } as FrameElement) : x)),
+          }),
+          true,
+          page.id
+        );
+        select([target], page.id);
+      });
+      return;
+    }
+    const dx = e.target.x() - el.x;
+    const dy = e.target.y() - el.y;
+    const ids = selectedIds.includes(el.id) ? selectedIds : [el.id];
+    updatePage(
+      (p) => ({
+        ...p,
+        elements: p.elements.map((x) =>
+          ids.includes(x.id) ? { ...x, x: x.id === el.id ? e.target.x() : x.x + dx, y: x.id === el.id ? e.target.y() : x.y + dy } : x
+        ),
+      }),
+      true,
+      page.id
+    );
+  };
+
+  const onTransformEnd = (el: DesignElement, node: Konva.Node) => {
+    const sx = node.scaleX();
+    const sy = node.scaleY();
+    node.scaleX(1);
+    node.scaleY(1);
+    const patch: Partial<DesignElement> = {
+      x: node.x(),
+      y: node.y(),
+      rotation: node.rotation(),
+      width: Math.max(5, el.width * sx),
+      height: el.type === "line" || el.type === "arrow" ? 0 : Math.max(5, el.height * sy),
+    };
+    if (el.type === "text") {
+      const t = el as TextElement;
+      const cornerScale = Math.abs(sy - 1) > 0.001;
+      (patch as Partial<TextElement>).fontSize = cornerScale ? Math.max(1, Math.round(t.fontSize * sy * 100) / 100) : t.fontSize;
+      // Dragging a side handle sets a fixed width (the text wraps inside it)
+      if (!cornerScale && Math.abs(sx - 1) > 0.001) (patch as Partial<TextElement>).autoWidth = false;
+    }
+    updateElement(el.id, patch);
+  };
+
+  // Keep text boxes in sync with their text: height always, width too when the box hugs the text
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const pageW = useEditor.getState().design?.width ?? 1080;
+    const patches = new Map<string, Partial<TextElement>>();
+    for (const el of elements) {
+      if (el.type !== "text") continue;
+      const te = el as TextElement;
+      const t = stage.findOne<Konva.Group>("#" + el.id)?.findOne<Konva.Text>("Text");
+      if (!t) continue;
+      const patch: Partial<TextElement> = {};
+      if (te.autoWidth !== false) {
+        const fit = fitTextWidth(te, pageW);
+        const wraps = t.textArr.length > te.text.split("\n").length;
+        if ((te.autoWidth === true || !wraps) && Math.abs(fit - te.width) > 1) {
+          patch.width = fit;
+          // keep the text where it is: left edge for left, centre for centre, right edge for right
+          const rad = ((te.rotation || 0) * Math.PI) / 180;
+          const shift = te.align === "center" ? (te.width - fit) / 2 : te.align === "right" ? te.width - fit : 0;
+          patch.x = te.x + shift * Math.cos(rad);
+          patch.y = te.y + shift * Math.sin(rad);
+        }
+      }
+      if (Math.abs(t.height() - el.height) > 1 && patch.width === undefined) patch.height = t.height();
+      if (Object.keys(patch).length) patches.set(el.id, patch);
+    }
+    if (!patches.size) return;
+    useEditor.setState((s) => ({
+      design: s.design && {
+        ...s.design,
+        pages: s.design.pages.map((p) =>
+          p.id !== page.id ? p : { ...p, elements: p.elements.map((x) => (patches.has(x.id) ? ({ ...x, ...patches.get(x.id) } as DesignElement) : x)) }
+        ),
+      },
+    }));
+  }, [elements, page.id]);
+
+  const onDouble = (el: DesignElement) => {
+    if (pageLocked || el.locked) return;
+    const st = useEditor.getState();
+    if (el.type === "text") setEditingText(el.id);
+    else if (el.type === "image") st.setCrop(el.id);
+    else if (el.type === "frame") {
+      if ((el as FrameElement).src) st.setFrameEdit(st.frameEditId === el.id ? null : el.id);
+      else window.dispatchEvent(new CustomEvent("lumen-frame-pick", { detail: el.id }));
+    } else if (el.type === "table") setTimeout(() => window.dispatchEvent(new CustomEvent("lumen-table-edit", { detail: el.id })), 30);
+  };
+
+  // Drop images from the Uploads panel or from your computer onto the page (or straight into a frame)
+  const onDropFiles = async (ev: React.DragEvent) => {
+    if (readOnly || pageLocked) return;
+    ev.preventDefault();
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.setPointersPositions(ev.nativeEvent);
+    const frame = frameAtPointer();
+    const pos = stage.getPointerPosition() ?? { x: 0, y: 0 };
+    const urls: string[] = [];
+    const dragged = ev.dataTransfer.getData("text/lumen-image");
+    if (dragged) urls.push(dragged);
+    else
+      for (const f of Array.from(ev.dataTransfer.files)) {
+        if (!f.type.startsWith("image/")) continue;
+        urls.push((await uploadImage(f, f.name)).url);
+      }
+    const st = useEditor.getState();
+    for (const [i, url] of urls.entries()) {
+      const { w, h } = await imageSize(url);
+      if (frame && i === 0) {
+        fillFrame(frame.id, url, w, h);
+        st.select([frame.id], page.id);
+        continue;
+      }
+      const max = Math.min(design.width, design.height) * 0.5;
+      const s = Math.min(1, max / Math.max(w, h));
+      st.select([], page.id);
+      st.addElement(makeImage(url, w * s, h * s, { x: pos.x / zoom - (w * s) / 2 + i * 30, y: pos.y / zoom - (h * s) / 2 + i * 30 }));
+    }
+  };
+
+  const editing = elements.find((e) => e.id === editingTextId) as TextElement | undefined;
+  const clickEmpty = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+    if (e.target === e.target.getStage() || e.target.name() === "page-bg") {
+      select([], page.id);
+      useEditor.getState().setStyleClip(null);
+    }
+  };
+
+  return (
+    <div
+      data-page={page.id}
+      className={`relative shrink-0 shadow-[0_8px_40px_rgba(15,23,42,0.18)] data-[drop-target=1]:outline data-[drop-target=1]:outline-4 data-[drop-target=1]:outline-[#7c5cff] ${page.hidden ? "opacity-40" : ""} ${isActive && !readOnly ? "outline outline-2 outline-offset-2 outline-[#7c5cff]/40" : ""}`}
+      style={{ width: design.width * zoom, height: design.height * zoom }}
+      onDragOver={(e) => {
+        if (readOnly) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={onDropFiles}
+    >
+      <Stage
+        ref={stageRef}
+        width={design.width * zoom}
+        height={design.height * zoom}
+        scaleX={zoom}
+        scaleY={zoom}
+        onMouseDown={clickEmpty}
+        onTouchStart={clickEmpty}
+      >
+        <Layer listening={!readOnly}>
+          <Rect name="page-bg" x={0} y={0} width={design.width} height={design.height} fill={page.background} />
+          {elements.map((el) => (
+            <Group
+              key={el.id}
+              id={el.id}
+              x={el.x}
+              y={el.y}
+              rotation={el.rotation}
+              opacity={el.opacity}
+              visible={!el.hidden}
+              draggable={!el.locked && !pageLocked && editingTextId !== el.id && frameEditId !== el.id}
+              onMouseDown={(e) => onSelect(e, el.id)}
+              onMouseEnter={() => !readOnly && !draggingRef.current && useEditor.getState().setHover(el.id)}
+              onMouseLeave={() => useEditor.getState().setHover(null)}
+              onTap={(e) => onSelect(e, el.id)}
+              onDragStart={(e) => { if (e.target === e.currentTarget) { checkpoint(); draggingRef.current = true; cancelPreview(el.id); setDragging(true); } }}
+              onDragMove={(e) => onDragMove(e, el)}
+              onDragEnd={(e) => { draggingRef.current = false; setDragging(false); onDragEnd(e, el); }}
+              onTransformEnd={(e) => e.target === e.currentTarget && onTransformEnd(el, e.target)}
+              onContextMenu={(e) => {
+                if (el.type !== "text") return;
+                e.evt.preventDefault();
+                window.dispatchEvent(new CustomEvent("lumen-text-menu", { detail: { x: e.evt.clientX, y: e.evt.clientY } }));
+              }}
+              onDblClick={() => onDouble(el)}
+              onDblTap={() => onDouble(el)}
+            >
+              <Group
+                scaleX={el.flipX ? -1 : 1}
+                scaleY={el.flipY ? -1 : 1}
+                x={el.flipX ? el.width : 0}
+                y={el.flipY ? el.height : 0}
+              >
+                {el.type === "text" ? (
+                  <TextNode el={el as TextElement} hidden={editingTextId === el.id} />
+                ) : el.type === "image" ? (
+                  <ImageNode el={el as ImageElement} />
+                ) : el.type === "frame" ? (
+                  <FrameNode el={el as FrameElement} adjusting={frameEditId === el.id} highlight={dropFrame === el.id} zoom={zoom} />
+                ) : el.type === "svg" ? (
+                  <SvgNode el={el as SvgElement} />
+                ) : el.type === "chart" ? (
+                  <ChartNode el={el as ChartElement} />
+                ) : el.type === "table" ? (
+                  <TableNode el={el as TableElement} />
+                ) : (
+                  <ShapeNode el={el as ShapeElement} />
+                )}
+              </Group>
+            </Group>
+          ))}
+          {!readOnly && !dragging && (() => {
+            const h = elements.find((e) => e.id === hoverId && !e.hidden);
+            if (!h || selectedIds.includes(h.id)) return null;
+            return (
+              <Group x={h.x} y={h.y} rotation={h.rotation} listening={false}>
+                <Rect width={h.width} height={Math.max(h.height, 2)} stroke="#7c5cff" strokeWidth={2 / zoom} listening={false} />
+              </Group>
+            );
+          })()}
+          {guides.v !== null && (
+            <Line name="guide" points={[guides.v, 0, guides.v, design.height]} stroke="#ff3d8b" strokeWidth={1 / zoom} dash={[6 / zoom, 4 / zoom]} />
+          )}
+          {guides.h !== null && (
+            <Line name="guide" points={[0, guides.h, design.width, guides.h]} stroke="#ff3d8b" strokeWidth={1 / zoom} dash={[6 / zoom, 4 / zoom]} />
+          )}
+          {!readOnly && <Transformer
+            ref={trRef}
+            rotateEnabled={selectedIds.length > 1}
+            keepRatio={selectedIds.some((id) => ["image", "frame", "svg", "text"].includes(elements.find((e) => e.id === id)?.type ?? ""))}
+            borderStroke="#7c5cff"
+            anchorStroke="#7c5cff"
+            anchorFill="#ffffff"
+            anchorSize={12}
+            anchorCornerRadius={6}
+            anchorStrokeWidth={1.5}
+            borderStrokeWidth={1.5}
+            anchorStyleFunc={(a: Konva.Rect) => {
+              const n = a.name();
+              if (n.includes("middle-left") || n.includes("middle-right")) {
+                a.width(8); a.height(22); a.offsetX(4); a.offsetY(11); a.cornerRadius(4);
+              }
+            }}
+            rotationSnaps={[0, 45, 90, 135, 180, 225, 270, 315]}
+            boundBoxFunc={(oldB, newB) => (newB.width < 5 || newB.height < 2 ? oldB : newB)}
+            onTransformStart={() => checkpoint()}
+          />}
+        </Layer>
+      </Stage>
+      {!readOnly && isActive && !dragging && !editing && selectedIds.length === 1 && (() => {
+        const t = elements.find((e) => e.id === selectedIds[0]);
+        if (!t || t.type !== "text" || t.hidden) return null;
+        const cx = (t.x + t.width / 2) * zoom;
+        const above = t.y * zoom > 64;
+        const top = above ? t.y * zoom - 56 : (t.y + t.height) * zoom + 64;
+        const Btn = ({ title, onClick, children }: { title: string; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void; children: React.ReactNode }) => (
+          <button title={title} onClick={onClick} className="flex h-8 w-8 items-center justify-center rounded-full text-[#2b2840] hover:bg-[#f1edff] hover:text-[#5b3ff0]">
+            {children}
+          </button>
+        );
+        return (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{ left: Math.max(60, Math.min(cx, design.width * zoom - 60)), top, transform: "translateX(-50%)" }}
+            className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[#e7e5ef] bg-white px-1.5 py-1 shadow-lg"
+          >
+            <Btn title={t.locked ? "Unlock" : "Lock"} onClick={() => updateElement(t.id, { locked: !t.locked })}>
+              {t.locked ? <Lock size={16} /> : <Unlock size={16} />}
+            </Btn>
+            <Btn title="Duplicate (Ctrl+D)" onClick={() => useEditor.getState().duplicateSelected()}>
+              <CopyPlus size={16} />
+            </Btn>
+            <Btn title="Delete (Del)" onClick={() => useEditor.getState().removeSelected()}>
+              <Trash2 size={16} />
+            </Btn>
+            <Btn
+              title="More text tools"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                window.dispatchEvent(new CustomEvent("lumen-text-menu", { detail: { x: r.left, y: r.bottom + 6 } }));
+              }}
+            >
+              <Ellipsis size={18} />
+            </Btn>
+          </div>
+        );
+      })()}
+      {!readOnly && isActive && !dragging && !editing && selectedIds.length === 1 && (() => {
+        const t = elements.find((e) => e.id === selectedIds[0]);
+        if (!t || t.hidden || t.locked || pageLocked || t.type === "line" || t.type === "arrow") return null;
+        const rad = ((t.rotation || 0) * Math.PI) / 180;
+        const cs = Math.cos(rad);
+        const sn = Math.sin(rad);
+        const cx = t.x + (t.width / 2) * cs - (t.height / 2) * sn;
+        const cy = t.y + (t.width / 2) * sn + (t.height / 2) * cs;
+        const off = t.height / 2 + 30 / zoom; // just under the bottom edge, following the rotation
+        const bx = cx - off * sn;
+        const by = cy + off * cs;
+        const startDrag = (e: React.PointerEvent<HTMLButtonElement>, mode: "rotate" | "move") => {
+          e.preventDefault();
+          e.stopPropagation();
+          const box = (e.currentTarget.offsetParent as HTMLElement).getBoundingClientRect();
+          const st = useEditor.getState();
+          st.checkpoint();
+          draggingRef.current = true;
+          setDragging(true);
+          const sx = e.clientX;
+          const sy = e.clientY;
+          const x0 = t.x;
+          const y0 = t.y;
+          const move = (ev: PointerEvent) => {
+            if (mode === "move") {
+              st.updateElement(t.id, { x: x0 + (ev.clientX - sx) / zoom, y: y0 + (ev.clientY - sy) / zoom }, false);
+              return;
+            }
+            const px = (ev.clientX - box.left) / zoom;
+            const py = (ev.clientY - box.top) / zoom;
+            let deg = (Math.atan2(py - cy, px - cx) * 180) / Math.PI - 90;
+            deg = ((deg % 360) + 360) % 360;
+            const snap = Math.round(deg / 45) * 45;
+            if (Math.abs(deg - snap) < 3) deg = snap % 360;
+            const r = (deg * Math.PI) / 180;
+            st.updateElement(
+              t.id,
+              {
+                rotation: deg,
+                x: cx - (t.width / 2) * Math.cos(r) + (t.height / 2) * Math.sin(r),
+                y: cy - (t.width / 2) * Math.sin(r) - (t.height / 2) * Math.cos(r),
+              },
+              false
+            );
+          };
+          const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            draggingRef.current = false;
+            setDragging(false);
+          };
+          window.addEventListener("pointermove", move);
+          window.addEventListener("pointerup", up);
+        };
+        const cls = "flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e5ef] bg-white text-[#2b2840] shadow-md hover:text-[#5b3ff0]";
+        const at = (dx: number) => ({ left: (bx + dx * cs / zoom) * zoom, top: (by + dx * sn / zoom) * zoom, transform: "translate(-50%,-50%)" });
+        return (
+          <>
+            <button title="Rotate" onPointerDown={(e) => startDrag(e, "rotate")} style={{ ...at(-20), cursor: "grab", touchAction: "none" }} className={"absolute z-20 " + cls}>
+              <RotateCw size={15} />
+            </button>
+            <button title="Move" onPointerDown={(e) => startDrag(e, "move")} style={{ ...at(20), cursor: "move", touchAction: "none" }} className={"absolute z-20 " + cls}>
+              <Move size={15} />
+            </button>
+          </>
+        );
+      })()}
+      {editing && (
+        <textarea
+          autoFocus
+          defaultValue={editing.text}
+          className="absolute resize-none overflow-hidden bg-transparent outline-none ring-2 ring-[#7c5cff]"
+          style={{
+            left: editing.x * zoom,
+            top: editing.y * zoom,
+            width: editing.width * zoom,
+            minHeight: editing.height * zoom + 8,
+            fontFamily: editing.fontFamily,
+            fontSize: editing.fontSize * zoom,
+            fontWeight: editing.fontStyle.includes("bold") ? 700 : 400,
+            fontStyle: editing.fontStyle.includes("italic") ? "italic" : "normal",
+            color: editing.fill,
+            textAlign: editing.align,
+            lineHeight: editing.lineHeight,
+            letterSpacing: editing.letterSpacing * zoom,
+            transform: `rotate(${editing.rotation}deg)`,
+            transformOrigin: "top left",
+            padding: 0,
+            margin: 0,
+          }}
+          onFocus={(e) => e.currentTarget.select()}
+          onInput={(e) => {
+            const t = e.currentTarget;
+            t.style.height = "auto";
+            t.style.height = t.scrollHeight + "px";
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) e.currentTarget.blur();
+            e.stopPropagation();
+          }}
+          onBlur={(e) => {
+            const val = e.currentTarget.value;
+            if (val !== editing.text) updateElement(editing.id, { text: val } as Partial<TextElement>);
+            setEditingText(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const EMPTY: string[] = [];
