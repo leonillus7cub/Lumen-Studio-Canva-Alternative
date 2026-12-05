@@ -6,10 +6,10 @@ import PanelHandle from "./PanelHandle";
 import { BgRemoverTool } from "./BgRemover";
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  LayoutTemplate, Shapes, Type, Upload, Sparkles, Layers,
+  LayoutTemplate, Shapes, Type, Upload, Sparkles, Layers, Settings,
   Eye, EyeOff, Lock, Unlock, Trash2, Loader2, Wand2, ImagePlus, ChevronUp, ChevronDown, ChevronLeft, Search, Check, ChevronsUp, ChevronsDown,
 } from "lucide-react";
-import { activePage, useActivePage, useEditor } from "@/lib/store";
+import { activePage, pageSize, useActivePage, useEditor } from "@/lib/store";
 import { TEMPLATES } from "@/lib/templates";
 import { makeChart, makeImage, makeFrame, makeShape, makeSvg, makeTable, makeText } from "@/lib/elements";
 import { tablePrims, chartPrims, coverRect, cssGradient, FRAME_PRESETS, frameGeometry, gradientLine, placeholderPrims, svgPrims, type FramePreset } from "@/lib/prims";
@@ -22,9 +22,10 @@ import { addImageToPage, downloadUrl, imageSize } from "./helpers";
 import type { DesignElement, FrameElement, ShapeElement, TableElement, TextElement } from "@/lib/types";
 import { EffectsPanel, PositionPanel } from "./ContextToolbar";
 import AnimatePanel from "./AnimatePanel";
+import SettingsPanel from "@/components/SettingsPanel";
 import { nanoid } from "nanoid";
 
-type Tab = "templates" | "elements" | "text" | "uploads" | "ai" | "layers" | "effects" | "animate" | "position";
+type Tab = "templates" | "elements" | "text" | "uploads" | "ai" | "layers" | "effects" | "animate" | "position" | "settings";
 
 const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
   { key: "templates", label: "Templates", icon: LayoutTemplate },
@@ -76,18 +77,36 @@ export default function Sidebar() {
             {label}
           </button>
         ))}
+        <button
+          onClick={() => {
+            if (open && tab === "settings") setPanels({ left: false });
+            else {
+              setTab("settings");
+              setPanels({ left: true });
+            }
+          }}
+          className={`mt-auto flex w-[68px] flex-col items-center gap-1 rounded-lg py-2.5 text-[11px] transition ${
+            open && tab === "settings" ? "bg-[#2a2640] text-white" : "text-[#a7a3bd] hover:bg-[#221f33] hover:text-white"
+          }`}
+        >
+          <Settings size={22} strokeWidth={1.7} />
+          Settings
+        </button>
       </nav>
       <div className={`relative h-full shrink-0 transition-[width] duration-200 ease-out ${open ? "w-[320px] max-md:!w-0" : "w-0"}`}>
         <div className={`scroll-thin h-full w-[320px] overflow-y-auto border-r border-[#e7e5ef] bg-white p-4 max-md:absolute max-md:left-0 max-md:top-0 max-md:z-40 max-md:w-[min(320px,calc(100vw-76px))] max-md:shadow-2xl ${open ? "" : "invisible"}`}>
+          <div key={tab} className="lumen-panel">
           {tab === "templates" && <TemplatesPanel />}
           {tab === "elements" && <ElementsPanel />}
           {tab === "text" && <TextPanel />}
           {tab === "uploads" && <UploadsPanel />}
           {tab === "ai" && <AIPanel />}
           {tab === "layers" && <LayersPanel />}
+          {tab === "settings" && <SettingsPanel />}
           {tab === "animate" && <AnimatePanel onClose={() => setTab("templates")} />}
           {tab === "position" && <SelectionPanel title="Position" empty="Select something on the page to arrange it." render={(els) => <PositionPanel ids={els.map((e) => e.id)} />} />}
           {tab === "effects" && <EffectsSidePanel onBack={() => setTab("text")} />}
+          </div>
         </div>
         <PanelHandle side="left" open={open} label="side panel" onClick={() => setPanels({ left: !open })} />
       </div>
@@ -137,18 +156,17 @@ function TemplatesPanel() {
     const t = TEMPLATES.find((x) => x.key === key)!;
     const built = t.build();
     const st = useEditor.getState();
-    const d = st.design!;
+    const d = st.pageDesign()!;
     const page = activePage(st)!;
     const sameSize = d.width === built.width && d.height === built.height;
     if (page.elements.length) {
-      if (!(await confirmDialog({ title: "Replace this page with the template?", message: sameSize ? "Everything on this page will be replaced. You can undo this with Ctrl+Z." : `This template is ${built.width}×${built.height}. The whole design will be resized and this page replaced.`, confirmText: "Replace" }))) return;
+      if (!(await confirmDialog({ title: "Replace this page with the template?", message: sameSize ? "Everything on this page will be replaced. You can undo this with Ctrl+Z." : `This template is ${built.width}×${built.height}. This page will be resized to match and replaced.`, confirmText: "Replace" }))) return;
     }
     st.update((cur) => ({
       ...cur,
-      width: built.width,
-      height: built.height,
+      ...(cur.pages.length === 1 ? { width: built.width, height: built.height } : {}),
       name: cur.name === "Untitled design" ? built.name : cur.name,
-      pages: cur.pages.map((p) => (p.id === page.id ? { ...p, background: built.background, elements: built.elements } : p)),
+      pages: cur.pages.map((p) => (p.id === page.id ? { ...p, ...(cur.pages.length === 1 || (built.width === cur.width && built.height === cur.height) ? { width: undefined, height: undefined } : { width: built.width, height: built.height }), background: built.background, elements: built.elements } : p)),
     }));
   };
   return (
@@ -293,7 +311,7 @@ function FrameSvg({ el, t, id }: { el: FrameElement; t: string; id: string }) {
 }
 
 export function addShape(preset: Partial<ShapeElement> & { type: ShapeElement["type"] }, fill?: string) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   const size = Math.round(Math.min(d.width, d.height) * 0.25);
   const isLine = preset.type === "line" || preset.type === "arrow";
   const wide = preset.kind === "blockArrow" || preset.kind === "doubleArrow" || preset.kind === "bubble" || preset.kind === "cloud" || preset.kind === "tag" || preset.kind === "parallelogram";
@@ -358,12 +376,12 @@ const match = (q: string, ...fields: (string | undefined)[]) => {
 };
 
 function centerBox(w: number, h: number) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   return { x: (d.width - w) / 2, y: (d.height - h) / 2, width: w, height: h };
 }
 
 export function addFrame(f: FramePreset) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   const base = Math.min(d.width, d.height) * (f.device ? 0.55 : 0.45);
   const w = f.ratio >= 1 ? base : base * f.ratio;
   const h = f.ratio >= 1 ? base / f.ratio : base;
@@ -371,7 +389,7 @@ export function addFrame(f: FramePreset) {
 }
 
 export function addGraphic(g: GraphicPreset, color: string, kind: string, wide = false) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   const ratio = g.vbW / g.vbH;
   let w: number, h: number;
   if (wide || ratio >= 2.5) {
@@ -388,7 +406,7 @@ export function addGraphic(g: GraphicPreset, color: string, kind: string, wide =
 }
 
 function addGradient(it: (typeof GRADIENTS)[number]) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   const size = Math.round(Math.min(d.width, d.height) * 0.45);
   return useEditor.getState().addElement(
     makeShape(it.shape, { fill: it.g.colors[0], gradient: it.g, strokeWidth: 0, ...centerBox(size, size) })
@@ -396,7 +414,7 @@ function addGradient(it: (typeof GRADIENTS)[number]) {
 }
 
 function addChart(c: (typeof CHART_PRESETS)[number]) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   let w = d.width * 0.5;
   let h = w / c.ratio;
   if (h > d.height * 0.6) {
@@ -417,7 +435,7 @@ const TABLE_STYLES: TableStyle[] = [
 ];
 
 export function addTable(rows: number, cols: number, style: Partial<TableElement> = {}) {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   const fontSize = Math.max(12, Math.round(Math.min(d.width, d.height) / 45));
   const w = Math.min(d.width * 0.8, Math.max(cols * fontSize * 7, d.width * 0.5));
   const h = Math.min(d.height * 0.8, rows * fontSize * 2.6);
@@ -693,7 +711,7 @@ function ElementsPanel() {
 
 function TextPanel() {
   const add = (text: string, fontSize: number, fontStyle = "normal", fontFamily = "Inter") => {
-    const d = useEditor.getState().design!;
+    const d = useEditor.getState().pageDesign()!;
     const w = Math.round(d.width * 0.7);
     useEditor.getState().addElement(
       makeText({ text, fontSize: Math.round(fontSize * (d.width / 1080)), fontStyle, fontFamily, width: w, x: (d.width - w) / 2, y: d.height / 2 - fontSize, align: "center" })
@@ -834,7 +852,7 @@ function AIPanel() {
         <PanelTitle>Background Remover</PanelTitle>
         <BgRemoverTool
           onAdd={(url, w, h) => {
-            const d = useEditor.getState().design!;
+            const d = useEditor.getState().pageDesign()!;
             const k = Math.min(1, (d.width * 0.7) / w, (d.height * 0.7) / h);
             useEditor.getState().addElement(makeImage(url, w, h, centerBox(Math.round(w * k), Math.round(h * k))));
           }}
@@ -940,7 +958,7 @@ function ImageGenTool() {
     const t0 = Date.now();
     const timer = setInterval(() => setSecs(Math.round((Date.now() - t0) / 1000)), 1000);
     try {
-      const d = useEditor.getState().design!;
+      const d = useEditor.getState().pageDesign()!;
       const ratio = shape === "square" ? 1 : d.width / d.height;
       const w = ratio >= 1 ? 1024 : Math.round(1024 * ratio);
       const h = ratio >= 1 ? Math.round(1024 / ratio) : 1024;
@@ -1043,7 +1061,7 @@ function CopyTool() {
           <button
             key={o}
             onClick={() => {
-              const d = useEditor.getState().design!;
+              const d = useEditor.getState().pageDesign()!;
               const w = Math.round(d.width * 0.8);
               useEditor.getState().addElement(makeText({ text: o, fontSize: Math.round(d.width / 16), fontStyle: "bold", fontFamily: "Poppins", width: w, x: (d.width - w) / 2, y: d.height * 0.4, align: "center" }));
             }}
@@ -1196,7 +1214,7 @@ function LayersPanel() {
                 <span className="min-w-0 flex-1" title="Double-click to rename">
                   <span className="block truncate">{label(e)}</span>
                   <span className="block text-[10px] uppercase tracking-wide text-[#8a86a0]">
-                    {e.id === page.elements[0]?.id && e.width * e.height >= design.width * design.height * 0.8 ? "Background" : e.type === "path" ? "shape" : e.type}
+                    {e.id === page.elements[0]?.id && e.width * e.height >= pageSize(design, page).width * pageSize(design, page).height * 0.8 ? "Background" : e.type === "path" ? "shape" : e.type}
                   </span>
                 </span>
               )}

@@ -2,20 +2,20 @@
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 
-type Mode = "system" | "light" | "dark";
-const KEY = "lumen-theme";
+export type Mode = "system" | "light" | "dark";
+export const THEME_KEY = "lumen-theme";
 
 /** Runs before the page paints, so there's no flash of the wrong theme. */
-export const themeScript = `(function(){try{var m=localStorage.getItem("${KEY}")||"system";var d=m==="dark"||(m==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}})()`;
+export const themeScript = `(function(){try{var m=localStorage.getItem("${THEME_KEY}")||"system";var d=m==="dark"||(m==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}})()`;
 
-function apply(mode: Mode) {
+export function apply(mode: Mode) {
   const dark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
 }
 
-function read(): Mode {
+export function read(): Mode {
   try {
-    const m = localStorage.getItem(KEY);
+    const m = localStorage.getItem(THEME_KEY);
     return m === "light" || m === "dark" ? m : "system";
   } catch {
     return "system";
@@ -39,7 +39,7 @@ export default function ThemeToggle({ className = "", showLabel = true }: { clas
   const toggle = () => {
     const m: Mode = dark ? "light" : "dark";
     try {
-      localStorage.setItem(KEY, m);
+      localStorage.setItem(THEME_KEY, m);
     } catch {}
     apply(m);
     setDark(!dark);

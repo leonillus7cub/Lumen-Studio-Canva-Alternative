@@ -247,7 +247,7 @@ export const openLeftPanel = (tab: "animate" | "position") => window.dispatchEve
 
 export function PositionPanel({ ids }: { ids: string[] }) {
   const st = useEditor.getState();
-  const d = st.design!;
+  const d = st.pageDesign()!;
   const alignToPage = (mode: string) =>
     st.updatePage((p) => ({
       ...p,
@@ -397,7 +397,7 @@ function TextContextMenu() {
         icon={<CaseSensitive size={18} />}
         label={`Case: ${el.textCase ?? "as typed"}`}
         active={!!el.textCase}
-        onClick={() => set({ textCase: el.textCase === undefined ? "upper" : el.textCase === "upper" ? "lower" : el.textCase === "lower" ? "title" : undefined })}
+        onClick={() => set({ textCase: el.textCase === undefined ? "upper" : el.textCase === "upper" ? "title" : el.textCase === "title" ? "camel" : el.textCase === "camel" ? "lower" : undefined })}
       />
       <Item
         icon={<MoveHorizontal size={16} />}
@@ -459,6 +459,21 @@ function TextTools({ el }: { el: TextElement }) {
       <TBtn title={`Align ${el.align}`} onClick={() => set({ align: nextAlign })}>
         <AlignIcon size={16} />
       </TBtn>
+      <Popover title="Change case: UPPERCASE, Capitalize, camelCase, lowercase" label={<CaseSensitive size={18} />} width={210}>
+        {([
+          ["upper", "UPPERCASE", "ALL CAPITAL LETTERS"],
+          ["title", "Capitalize", "Each Word Starts Big"],
+          ["sentence", "Sentence case", "First letter only."],
+          ["camel", "camelCase", "joinedWordsLikeThis"],
+          ["lower", "lowercase", "all small letters"],
+          [undefined, "As typed", "Original text"],
+        ] as const).map(([v, name, ex]) => (
+          <button key={name} onClick={() => set({ textCase: v })} className={`flex w-full flex-col rounded-md px-2.5 py-1.5 text-left hover:bg-[#f4f3f8] ${el.textCase === v ? "bg-[#f1edff] text-[#5b3ff0]" : "text-[#2b2840]"}`}>
+            <span className="text-sm font-medium">{name}</span>
+            <span className="text-[11px] text-[#8a86a0]">{ex}</span>
+          </button>
+        ))}
+      </Popover>
       <TBtn title="Text effects" onClick={openEffectsPanel}>
         <Sparkles size={16} /> Effects
       </TBtn>

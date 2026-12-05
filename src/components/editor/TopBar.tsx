@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { Undo2, Redo2, Download, Minus, Plus, Check, Loader2, Maximize, Users } from "lucide-react";
-import { useEditor } from "@/lib/store";
+import { pageSize, useEditor } from "@/lib/store";
 import { exportDataUrl } from "@/lib/stageRef";
 import AuthButton from "../AuthButton";
 import ThemeToggle from "../ThemeToggle";
@@ -22,6 +22,7 @@ const evenSize = (w: number, h: number, long: number) => {
 export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved" | "saving" | "error"; onFit: () => void; sharedToken?: string }) {
   const design = useEditor((s) => s.design)!;
   const zoom = useEditor((s) => s.zoom);
+  const activePageId = useEditor((s) => s.activePageId);
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
   const { undo, redo, setZoom, update } = useEditor.getState();
@@ -51,7 +52,7 @@ export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved"
     try {
       if (format === "video") {
         const { W, H, scale } = evenSize(design.width, design.height, videoRes);
-        const slides = visible.map((p) => snapshotSlide(p, design.width, design.height, scale)).filter(Boolean) as Slide[];
+        const slides = visible.map((p) => snapshotSlide(p, design.width, design.height, scale, pageSize(design, p))).filter(Boolean) as Slide[];
         if (!slides.length) throw new Error("No visible pages to record.");
         const canvas = document.createElement("canvas");
         canvas.width = W;
@@ -66,12 +67,15 @@ export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved"
         toast(`Video saved as ${ext.toUpperCase()} (${W} × ${H}).`);
       } else if (format === "pdf") {
         const { jsPDF } = await import("jspdf");
-        const pdf = new jsPDF({ orientation: design.width >= design.height ? "landscape" : "portrait", unit: "px", format: [design.width, design.height], hotfixes: ["px_scaling"] });
+        const first = pageSize(design, pages[0]);
+        const orient = (w: number, h: number) => (w >= h ? "landscape" : "portrait");
+        const pdf = new jsPDF({ orientation: orient(first.width, first.height), unit: "px", format: [first.width, first.height], hotfixes: ["px_scaling"] });
         pages.forEach((p, i) => {
           const url = exportDataUrl(p.id, { pixelRatio: mult, mimeType: "image/jpeg", quality: 0.95 });
           if (!url) return;
-          if (i > 0) pdf.addPage([design.width, design.height], design.width >= design.height ? "landscape" : "portrait");
-          pdf.addImage(url, "JPEG", 0, 0, design.width, design.height);
+          const sz = pageSize(design, p);
+          if (i > 0) pdf.addPage([sz.width, sz.height], orient(sz.width, sz.height));
+          pdf.addImage(url, "JPEG", 0, 0, sz.width, sz.height);
         });
         pdf.save(`${safeName}.pdf`);
       } else {
@@ -114,7 +118,7 @@ export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved"
           className="w-24 min-w-0 rounded-md bg-transparent sm:w-36 px-2 py-1 text-center text-sm font-medium outline-none hover:bg-white/10 focus:bg-white/15 lg:w-56"
         />
         <span className="ml-2 hidden shrink-0 self-center whitespace-nowrap text-xs text-white/60 xl:inline">
-          {design.width} × {design.height}px
+          {pageSize(design, design.pages.find((p) => p.id === activePageId)).width} × {pageSize(design, design.pages.find((p) => p.id === activePageId)).height}px
         </span>
       </div>
       <div className="hidden shrink-0 items-center gap-1 rounded-md bg-white/10 px-1 md:flex">
@@ -191,7 +195,7 @@ export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved"
               ))}
             </div>
             <p className="mb-3 text-[11px] text-[#8a86a0]">
-              {design.width * mult} × {design.height * mult} px
+              {pageSize(design, design.pages.find((p) => p.id === activePageId)).width * mult} × {pageSize(design, design.pages.find((p) => p.id === activePageId)).height * mult} px
             </p>
             </>
             )}

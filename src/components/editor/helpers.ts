@@ -18,7 +18,7 @@ export function selectedFrame(): FrameElement | null {
 
 /** Add an image to the page, fitted to ~60% of the page and centered. If a frame is selected, fill it instead. */
 export function addImageToPage(src: string, natW: number, natH: number) {
-  const d = useEditor.getState().design;
+  const d = useEditor.getState().pageDesign();
   if (!d) return;
   const frame = selectedFrame();
   if (frame) return fillFrame(frame.id, src, natW, natH);

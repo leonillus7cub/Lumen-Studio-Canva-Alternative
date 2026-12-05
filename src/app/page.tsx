@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { nanoid } from "nanoid";
-import { Plus, Trash2, Sparkles, Search, Copy } from "lucide-react";
+import { Plus, Trash2, Sparkles, Search, Copy, FolderOpen, LayoutTemplate } from "lucide-react";
 import AuthButton from "@/components/AuthButton";
 import ThemeToggle from "@/components/ThemeToggle";
 import { TemplatePreview } from "@/components/editor/Sidebar";
@@ -19,11 +19,19 @@ import Toast from "@/components/Toast";
 import FolderStatus from "@/components/FolderStatus";
 import { GetAppButton } from "@/components/Pwa";
 import { closeTab } from "@/lib/tabs";
+import HomeTabs from "@/components/HomeTabs";
+import Credit from "@/components/Credit";
 
 export default function Home() {
   const router = useRouter();
   const [designs, setDesigns] = useState<DesignSummary[] | null>(null);
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"designs" | "templates">("designs");
+  // first visit with nothing saved yet: start on the templates
+  const [picked, setPicked] = useState(false);
+  useEffect(() => {
+    if (!picked && designs && designs.length === 0) setTab("templates");
+  }, [designs, picked]);
 
   const refresh = useCallback(() => {
     listDesigns().then(setDesigns).catch(() => setDesigns([]));
@@ -44,7 +52,8 @@ export default function Home() {
     <div className="min-h-screen">
       <DesignDropZone />
       <Toast />
-      <header className="flex h-16 items-center justify-between bg-[#17152b] px-6">
+      <HomeTabs onNew={() => setModal(true)} />
+      <header className="flex h-16 items-center justify-between border-b border-white/5 bg-[#17152b] px-6">
         <Link href="/" className="flex items-center gap-2 text-white">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#7c5cff] to-[#ff7a59]">
             <Sparkles size={18} />
@@ -63,7 +72,7 @@ export default function Home() {
         <p className="mx-auto mt-3 max-w-xl text-white/75">Free forever. Templates, text, shapes, your photos, and AI upscaling that runs right in your browser.</p>
         <div className="mx-auto mt-6 flex max-w-lg items-center gap-2 rounded-full bg-white px-4 py-2.5 text-[#1d1b33]">
           <Search size={18} className="text-[#8a86a0]" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates" className="flex-1 bg-transparent text-sm outline-none" />
+          <input value={q} onChange={(e) => { setQ(e.target.value); if (e.target.value) { setTab("templates"); setPicked(true); } }} placeholder="Search templates" className="flex-1 bg-transparent text-sm outline-none" />
         </div>
         <button
           onClick={() => setModal(true)}
@@ -84,73 +93,97 @@ export default function Home() {
       </section>
 
       <main className="mx-auto max-w-6xl px-6 py-10">
-        <h2 className="mb-4 text-xl font-bold">Templates</h2>
-        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
-          {templates.map((t) => (
-            <button key={t.key} onClick={() => create(t.build())} className="group text-left">
-              <TemplatePreview d={t.build()} />
-              <div className="mt-2 text-sm font-semibold">{t.title}</div>
-              <div className="text-xs text-[#8a86a0]">{t.category}</div>
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" className="inline-flex gap-1 rounded-2xl border border-[#e7e5ef] bg-[#f4f3f8] p-1.5">
+          {([["designs", "Your designs", FolderOpen, designs?.length], ["templates", "Templates", LayoutTemplate, TEMPLATES.length]] as const).map(([k, label, Icon, count]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => { setTab(k); setPicked(true); }}
+              className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition ${tab === k ? "bg-[#7c5cff] text-white shadow-md" : "text-[#6b6785] hover:bg-[#ebe8f7] hover:text-[#2b2840]"}`}
+            >
+              <Icon size={16} />
+              {label}
+              {count !== undefined && (
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${tab === k ? "bg-white/25 text-white" : "bg-[#e7e5ef] text-[#6b6785]"}`}>{count}</span>
+              )}
             </button>
           ))}
         </div>
-
-        <div className="mb-4 mt-12 flex items-center justify-between">
-          <h2 className="text-xl font-bold">Your designs</h2>
-          <ImportDesignButton className="flex items-center gap-1.5 rounded-lg border border-[#d6d3e4] bg-white px-3 py-1.5 text-sm hover:border-[#7c5cff]" />
+        {tab === "designs" && <ImportDesignButton className="flex items-center gap-1.5 rounded-lg border border-[#d6d3e4] bg-white px-3 py-1.5 text-sm hover:border-[#7c5cff]" />}
         </div>
-        <FolderStatus onChange={refresh} />
-        {designs === null ? (
-          <p className="text-sm text-[#8a86a0]">Loading…</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
-            <button onClick={() => setModal(true)} className="flex aspect-square flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#d6d3e4] text-sm text-[#6b6785] hover:border-[#7c5cff] hover:text-[#5b3ff0]">
-              <Plus size={28} /> New design
-            </button>
-            {designs.map((d) => (
-              <div key={d.id} className="group relative">
-                <Link href={`/editor/${d.id}`} className="block">
-                  <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-[#e7e5ef] bg-white p-2 transition group-hover:ring-2 group-hover:ring-[#7c5cff]">
-                    {d.thumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={d.thumbnail} alt={d.name} className="max-h-full max-w-full object-contain shadow-sm" />
-                    ) : (
-                      <span className="text-xs text-[#8a86a0]">No preview</span>
-                    )}
-                  </div>
-                  <div className="mt-2 truncate text-sm font-semibold">{d.name}</div>
-                  <div className="text-xs text-[#8a86a0]">
-                    {d.width}×{d.height} · {new Date(d.updatedAt).toLocaleDateString()}
-                  </div>
-                </Link>
-                <button
-                  title="Make a copy"
-                  onClick={async () => {
-                    const full = await getDesign(d.id);
-                    if (full) {
-                      await makeCopy(full);
-                      refresh();
-                    }
-                  }}
-                  className="absolute right-10 top-2 hidden rounded-md bg-white/95 p-1.5 text-[#4a4662] shadow group-hover:block"
-                >
-                  <Copy size={14} />
-                </button>
-                <button
-                  title="Delete design"
-                  onClick={async () => {
-                    if (!(await confirmDialog({ title: `Delete "${d.name}"?`, message: "This design will be removed. This can't be undone.", danger: true }))) return;
-                    await deleteDesign(d.id);
-                    closeTab(d.id);
-                    refresh();
-                  }}
-                  className="absolute right-2 top-2 hidden rounded-md bg-white/95 p-1.5 text-red-600 shadow group-hover:block"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+
+        {tab === "templates" && (
+          <>
+          <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
+            {templates.map((t) => (
+              <button key={t.key} onClick={() => create(t.build())} className="group lumen-lift rounded-xl text-left">
+                <TemplatePreview d={t.build()} />
+                <div className="mt-2 text-sm font-semibold">{t.title}</div>
+                <div className="text-xs text-[#8a86a0]">{t.category}</div>
+              </button>
             ))}
           </div>
+          </>
+        )}
+
+        {tab === "designs" && (
+          <>
+          <FolderStatus onChange={refresh} />
+          {designs === null ? (
+            <p className="text-sm text-[#8a86a0]">Loading…</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
+              <button onClick={() => setModal(true)} className="flex aspect-square flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#d6d3e4] text-sm text-[#6b6785] hover:border-[#7c5cff] hover:text-[#5b3ff0]">
+                <Plus size={28} /> New design
+              </button>
+              {designs.map((d) => (
+                <div key={d.id} className="group lumen-lift relative rounded-xl">
+                  <Link href={`/editor/${d.id}`} className="block">
+                    <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-[#e7e5ef] bg-white p-2 transition group-hover:ring-2 group-hover:ring-[#7c5cff]">
+                      {d.thumbnail ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={d.thumbnail} alt={d.name} className="max-h-full max-w-full object-contain shadow-sm" />
+                      ) : (
+                        <span className="text-xs text-[#8a86a0]">No preview</span>
+                      )}
+                    </div>
+                    <div className="mt-2 truncate text-sm font-semibold">{d.name}</div>
+                    <div className="text-xs text-[#8a86a0]">
+                      {d.width}×{d.height} · {new Date(d.updatedAt).toLocaleDateString()}
+                    </div>
+                  </Link>
+                  <button
+                    title="Make a copy"
+                    onClick={async () => {
+                      const full = await getDesign(d.id);
+                      if (full) {
+                        await makeCopy(full);
+                        refresh();
+                      }
+                    }}
+                    className="absolute right-10 top-2 hidden rounded-md bg-white/95 p-1.5 text-[#4a4662] shadow group-hover:block"
+                  >
+                    <Copy size={14} />
+                  </button>
+                  <button
+                    title="Delete design"
+                    onClick={async () => {
+                      if (!(await confirmDialog({ title: `Delete "${d.name}"?`, message: "This design will be removed. This can't be undone.", danger: true }))) return;
+                      await deleteDesign(d.id);
+                      closeTab(d.id);
+                      refresh();
+                    }}
+                    className="absolute right-2 top-2 hidden rounded-md bg-white/95 p-1.5 text-red-600 shadow group-hover:block"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          </>
         )}
       </main>
       <CreateDesignModal
@@ -170,7 +203,7 @@ export default function Home() {
           await create({ name: file.name.replace(/\.[^.]+$/, ""), width: W, height: H, background: "#ffffff", elements: [makeImage(item.url, W, H, { x: 0, y: 0 })] });
         }}
       />
-      <footer className="pb-10 text-center text-xs text-[#8a86a0]">Lumen Studio · open, free and yours.</footer>
+      <footer className="pb-10 text-center text-xs text-[#8a86a0]">Lumen Studio · open, free and yours. · <Credit /></footer>
     </div>
   );
 }

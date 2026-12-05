@@ -24,6 +24,8 @@ export default function FolderStatus({ onChange }: { onChange?: () => void }) {
     const load = () => folderState().then(setState);
     load();
     folderDismissed().then(setDismissed);
+    // Not connected (missed or dismissed): fall back to browser storage and ask the browser not to clear it.
+    navigator.storage?.persist?.().catch(() => {});
     return onFolderChange(load);
   }, []);
 
@@ -119,6 +121,7 @@ export default function FolderStatus({ onChange }: { onChange?: () => void }) {
         title="Not now"
         onClick={() => {
           setDismissed(true);
+          toast("No problem. Your designs are saved safely in this browser. You can pick a folder any time.");
           forgetFolder();
         }}
         className="rounded-md p-1 text-[#6b6785] hover:bg-white"

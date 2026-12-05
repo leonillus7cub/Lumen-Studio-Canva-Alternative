@@ -60,13 +60,16 @@ export interface Slide {
   sprites: Sprite[];
   width: number; // page units
   height: number;
+  /** this page's own size when it differs from the video frame */
+  pageW?: number;
+  pageH?: number;
 }
 
 /**
  * Snapshot each element of a page as its own bitmap so it can be moved and faded on its own.
  * Call after clearing the selection so the handles are not in the picture.
  */
-export function snapshotSlide(page: Page, width: number, height: number, scale: number): Slide | null {
+export function snapshotSlide(page: Page, width: number, height: number, scale: number, pageDims?: { width: number; height: number }): Slide | null {
   const stage = stageHandle.stages.get(page.id);
   if (!stage) return null;
   const zoom = stageHandle.zoom;
@@ -87,7 +90,7 @@ export function snapshotSlide(page: Page, width: number, height: number, scale: 
   } finally {
     tr?.nodes(keep);
   }
-  return { page, background: page.background, sprites, width, height };
+  return { page, background: page.background, sprites, width, height, pageW: pageDims?.width ?? width, pageH: pageDims?.height ?? height };
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -226,10 +229,21 @@ export function animationsEnd(slide: Slide) {
 
 /** Draw one slide at time t (seconds since it appeared). ctx is in page units. */
 export function drawSlide(ctx: CanvasRenderingContext2D, slide: Slide, t: number) {
-  const { width: W, height: H } = slide;
+  const { width: CW, height: CH } = slide;
+  const W = slide.pageW ?? CW;
+  const H = slide.pageH ?? CH;
   ctx.save();
   ctx.fillStyle = slide.background || "#ffffff";
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, CW, CH);
+  const fitK = Math.min(CW / W, CH / H);
+  if (fitK !== 1) {
+    ctx.translate((CW - W * fitK) / 2, (CH - H * fitK) / 2);
+    ctx.scale(fitK, fitK);
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.clip();
+    ctx.fillRect(0, 0, W, H);
+  }
   for (const s of slide.sprites) {
     const a = s.anim;
     if (!a) {

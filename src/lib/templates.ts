@@ -1,4 +1,5 @@
 import { makeShape, makeText } from "./elements";
+import { MORE_TEMPLATES } from "./templatesMore";
 import type { DesignElement } from "./types";
 
 export interface TemplateData {
@@ -146,4 +147,5 @@ export const TEMPLATES: Template[] = [
       ],
     }),
   },
+  ...MORE_TEMPLATES,
 ];

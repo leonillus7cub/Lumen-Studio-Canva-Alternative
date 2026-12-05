@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_BUILD_ID: Date.now().toString(36) },
   // Native AI runtime for the cloud upscaler (/api/upscale)
   serverExternalPackages: ["onnxruntime-node", "sharp"],
   outputFileTracingIncludes: {

@@ -126,8 +126,8 @@ export default function CreateDesignModal({
   const catLabel = q.trim() ? `Results for “${q}”` : cat === "foryou" ? "Popular sizes" : CATEGORIES.find((c) => c.key === cat)?.label;
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[#0d0b18]/50 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
-      <div className="relative flex h-[min(820px,92vh)] w-[min(1440px,96vw)] overflow-hidden rounded-3xl bg-white shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+    <div className="lumen-fade fixed inset-0 z-[90] flex items-center justify-center bg-[#0d0b18]/50 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
+      <div className="lumen-pop relative flex h-[min(820px,92vh)] w-[min(1440px,96vw)] overflow-hidden rounded-3xl bg-white shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
         <aside className="scroll-thin hidden w-72 shrink-0 overflow-y-auto px-6 py-7 md:block">
           <h2 className="mb-6 text-[28px] font-bold tracking-tight text-[#1d1b33]">Create a design</h2>
           <nav className="space-y-0.5">

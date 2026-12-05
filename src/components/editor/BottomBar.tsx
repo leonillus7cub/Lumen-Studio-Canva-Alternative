@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { GalleryHorizontal, LayoutGrid, Maximize2, HelpCircle, Plus, X, ChevronLeft, ChevronRight, Play, Pause, RotateCcw } from "lucide-react";
-import { useEditor } from "@/lib/store";
+import { pageSize, useEditor } from "@/lib/store";
 import { drawWithTransition, pageSeconds, snapshotSlide, type Slide } from "@/lib/animate";
 import { TemplatePreview } from "./Sidebar";
 import type { Page } from "@/lib/types";
@@ -20,7 +20,7 @@ function PageThumb({ page, w = 120 }: { page: Page; w?: number }) {
   const d = useEditor((s) => s.design)!;
   return (
     <div style={{ width: w }} className="pointer-events-none">
-      <TemplatePreview d={{ width: d.width, height: d.height, background: page.background, elements: page.elements }} />
+      <TemplatePreview d={{ ...pageSize(d, page), background: page.background, elements: page.elements }} />
     </div>
   );
 }
@@ -47,7 +47,7 @@ export default function BottomBar({ zoomTo, fit }: { zoomTo: (z: number) => void
           {design.pages.map((p, i) => (
             <button key={p.id} onClick={() => scrollToPage(p.id)} className="group shrink-0 text-left">
               <div className={`rounded-lg p-0.5 ${p.id === activePageId ? "ring-2 ring-[#7c5cff]" : "group-hover:ring-2 group-hover:ring-[#d6d3e4]"} ${p.hidden ? "opacity-40" : ""}`}>
-                <PageThumb page={p} w={Math.max(60, Math.min(140, 90 * (design.width / design.height)))} />
+                <PageThumb page={p} w={Math.max(60, Math.min(140, 90 * (pageSize(design, p).width / pageSize(design, p).height)))} />
               </div>
               <div className="mt-1 max-w-[140px] truncate text-[11px] text-[#6b6785]">
                 {i + 1}
@@ -179,7 +179,7 @@ function GridView({ onClose }: { onClose: () => void }) {
             className="group text-left"
           >
             <div className={`rounded-xl bg-white p-1 shadow-sm ${p.id === activePageId ? "ring-2 ring-[#7c5cff]" : "group-hover:ring-2 group-hover:ring-[#c9c3e6]"} ${p.hidden ? "opacity-40" : ""}`}>
-              <PageThumb page={p} w={w} />
+              <PageThumb page={p} w={pageSize(design, p).width >= pageSize(design, p).height ? 260 : 180} />
             </div>
             <p className="mt-2 text-sm">
               <span className="font-semibold">Page {i + 1}</span>
@@ -222,7 +222,7 @@ function Presenter({ startIndex, onClose }: { startIndex: number; onClose: () =>
       const fit = Math.min(window.innerWidth / design.width, window.innerHeight / design.height);
       const scale = Math.min(fit * dpr, 3);
       setView({ scale, cssW: design.width * fit, cssH: design.height * fit });
-      const out = visible.map((p) => snapshotSlide(p, design.width, design.height, scale)).filter(Boolean) as Slide[];
+      const out = visible.map((p) => snapshotSlide(p, design.width, design.height, scale, pageSize(design, p))).filter(Boolean) as Slide[];
       const start = Math.max(0, visible.findIndex((p) => p.id === design.pages[startIndex]?.id));
       play.current = { index: start, from: -1, t0: performance.now() };
       setI(start);

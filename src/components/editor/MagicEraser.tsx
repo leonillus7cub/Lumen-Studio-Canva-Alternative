@@ -282,11 +282,22 @@ function Editor({ el, onClose }: { el: ImageElement; onClose: () => void }) {
     return () => window.removeEventListener("keydown", key, true);
   });
   useEffect(() => {
-    const dn = (e: KeyboardEvent) => { if (e.code === "Space" && !(e.target as HTMLElement)?.closest?.("button,input")) { e.preventDefault(); space.current = true; setSpaceDown(true); } };
-    const up = (e: KeyboardEvent) => { if (e.code === "Space") { space.current = false; setSpaceDown(false); } };
-    window.addEventListener("keydown", dn);
-    window.addEventListener("keyup", up);
-    return () => { window.removeEventListener("keydown", dn); window.removeEventListener("keyup", up); };
+    // Space = hand tool. Works even after clicking a tool button or the size slider (they keep focus).
+    const dn = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.("textarea,select,[contenteditable],input:not([type=range]):not([type=checkbox])")) return;
+      e.preventDefault(); // stops a focused button from being "clicked" by Space
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      space.current = true;
+      setSpaceDown(true);
+    };
+    const up = (e: KeyboardEvent) => { if (e.code === "Space") { e.preventDefault(); space.current = false; setSpaceDown(false); } };
+    const reset = () => { space.current = false; setSpaceDown(false); };
+    window.addEventListener("keydown", dn, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", reset);
+    return () => { window.removeEventListener("keydown", dn, true); window.removeEventListener("keyup", up, true); window.removeEventListener("blur", reset); };
   }, []);
   // wheel = zoom around the pointer
   useEffect(() => {

@@ -1,12 +1,12 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePanels } from "@/lib/panels";
 import PanelHandle from "./PanelHandle";
 import {
   Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, Copy, Trash2, Lock, Unlock, ArrowUpToLine, ArrowDownToLine,
   ChevronUp, ChevronDown, Wand2, Loader2, Strikethrough,
 } from "lucide-react";
-import { useActivePage, useEditor } from "@/lib/store";
+import { pageSize, useActivePage, useEditor } from "@/lib/store";
 import { SIZE_PRESETS, type ChartElement, type DesignElement, type FrameElement, type ImageElement, type ShapeElement, type SvgElement, type TableElement, type TextElement } from "@/lib/types";
 import { ChartEditor, TableEditor, DEVICE_FRAMES, FillEditor, FrameZoom, detachFrameImage, useFramePicker } from "./ElementEditors";
 import { upscaleImage, type Scale } from "@/lib/upscale";
@@ -163,8 +163,21 @@ function PageProps() {
   const design = useEditor((s) => s.design)!;
   const page = useActivePage()!;
   const { update, updatePage } = useEditor.getState();
-  const [w, setW] = useState(design.width);
-  const [h, setH] = useState(design.height);
+  const size = pageSize(design, page);
+  const [w, setW] = useState(size.width);
+  const [h, setH] = useState(size.height);
+  const [scope, setScope] = useState<"page" | "all">("page");
+  // follow the page you are on
+  useEffect(() => {
+    setW(size.width);
+    setH(size.height);
+  }, [page.id, size.width, size.height]);
+  const applySize = (nw: number, nh: number) =>
+    update((d) =>
+      scope === "all" || d.pages.length === 1
+        ? { ...d, width: nw, height: nh, pages: d.pages.map((pg) => ({ ...pg, width: undefined, height: undefined })) }
+        : { ...d, pages: d.pages.map((pg) => (pg.id === page.id ? { ...pg, width: nw, height: nh } : pg)) }
+    );
   return (
     <>
       <Section title={`Page ${design.pages.findIndex((p) => p.id === page.id) + 1}`}>
@@ -178,6 +191,15 @@ function PageProps() {
         </div>
       </Section>
       <Section title="Resize">
+        {design.pages.length > 1 && (
+          <div className="mb-2 grid grid-cols-2 gap-1">
+            {([["page", "This page"], ["all", "All pages"]] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setScope(k)} className={`rounded-md border py-1 text-xs ${scope === k ? "border-[#7c5cff] bg-[#f1edff] text-[#5b3ff0]" : "border-[#e7e5ef]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <Row label="Width">
           <Num value={w} onChange={setW} min={50} />
         </Row>
@@ -185,7 +207,7 @@ function PageProps() {
           <Num value={h} onChange={setH} min={50} />
         </Row>
         <button
-          onClick={() => update((d) => ({ ...d, width: Math.max(50, w), height: Math.max(50, h) }))}
+          onClick={() => applySize(Math.max(50, w), Math.max(50, h))}
           className="mt-2 w-full rounded-md bg-[#1d1b33] py-1.5 text-xs font-semibold text-white"
         >
           Apply size
@@ -197,7 +219,7 @@ function PageProps() {
               onClick={() => {
                 setW(p.width);
                 setH(p.height);
-                update((d) => ({ ...d, width: p.width, height: p.height }));
+                applySize(p.width, p.height);
               }}
               className="flex w-full justify-between rounded px-2 py-1 text-xs hover:bg-[#f4f3f8]"
             >

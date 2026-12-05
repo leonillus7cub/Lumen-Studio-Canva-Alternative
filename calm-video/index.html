@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One Calm Minute</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin:0; background:#0b1220; color:#cbd5e1; font-family:system-ui,sans-serif;
+         display:flex; flex-direction:column; align-items:center; gap:12px; padding:16px; }
+  canvas { width:min(100%,1280px); aspect-ratio:16/9; border-radius:12px; background:#0b1220; }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button { background:#14b8a6; color:#04201d; border:0; padding:10px 16px; border-radius:8px;
+           font-weight:600; cursor:pointer; }
+  button.alt { background:#1e293b; color:#cbd5e1; }
+  small { opacity:.7 }
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="720"></canvas>
+<div class="bar">
+  <button id="play">Play</button>
+  <button id="rec" class="alt">Record &amp; download (WebM)</button>
+  <small id="status">Ready</small>
+</div>
+
+<script>
+/* =====================================================================
+   HOW THIS WORKS (read this, it is the whole idea of code-made video)
+   1. A video is just a picture that changes over time.
+   2. We write ONE function: draw(t) -> "what does the screen look like at second t?"
+   3. Play = call draw(t) 60 times a second while t goes up.
+   4. Record = capture the canvas while it plays and save it as a file.
+   Change the SCENES text or the numbers below and the video changes.
+   ===================================================================== */
+
+const W = 1280, H = 720;
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+// ---- TIMING -------------------------------------------------------------
+const BREATH_IN = 4, BREATH_OUT = 6;           // seconds
+const CYCLE = BREATH_IN + BREATH_OUT;          // 10 s per breath
+const BREATH_START = 14, CYCLES = 4;           // 4 breaths = 40 s
+const BREATH_END = BREATH_START + CYCLES * CYCLE;   // 54
+const DURATION = 74;
+
+// ---- SUBTITLES (the script). start / end in seconds ----------------------
+const SUBS = [
+  { s: 0.5,  e: 6,   t: ["Worry before a big responsibility", "is normal."] },
+  { s: 6,    e: 11,  t: ["It means you care", "about doing it well."] },
+  { s: 11,   e: 14,  t: ["Let's slow down for one minute."] },
+  // breathing subtitles are generated automatically below
+  { s: 54.5, e: 60,  t: ["Now ask one question:", "Is this happening now, or only in my head?"] },
+  { s: 60,   e: 67,  t: ["If it's real, write one small next step.", "If it's only a thought, let it pass."] },
+  { s: 67.5, e: 73.5,t: ["One small step is enough for today."] },
+];
+
+// ---- helpers -------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = x => 0.5 - 0.5 * Math.cos(Math.PI * clamp(x));   // smooth start + end
+const lerp = (a, b, x) => a + (b - a) * x;
+
+// Fade a thing in at `s` and out at `e` (returns opacity 0..1)
+function fade(t, s, e, f = 0.6) {
+  return clamp((t - s) / f) * clamp((e - t) / f);
+}
+
+// ---- breathing circle: returns size 0 (empty) .. 1 (full) ----------------
+function breathSize(t) {
+  const p = (t - BREATH_START) % CYCLE;
+  if (p < BREATH_IN) return ease(p / BREATH_IN);              // grow
+  return 1 - ease((p - BREATH_IN) / BREATH_OUT);              // shrink
+}
+
+// ---- drawing -------------------------------------------------------------
+function background(t) {
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#0b1220');
+  g.addColorStop(1, '#0f2a33');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // slow drifting soft lights so the screen never feels frozen
+  for (let i = 0; i < 3; i++) {
+    const x = W * (0.2 + 0.3 * i) + Math.sin(t * 0.15 + i * 2) * 60;
+    const y = H * (0.3 + 0.2 * i) + Math.cos(t * 0.12 + i) * 40;
+    const r = ctx.createRadialGradient(x, y, 0, x, y, 280);
+    r.addColorStop(0, 'rgba(20,184,166,0.07)');
+    r.addColorStop(1, 'rgba(20,184,166,0)');
+    ctx.fillStyle = r;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function circle(t) {
+  const inBreath = t >= BREATH_START - 1.5 && t <= BREATH_END + 1.5;
+  const appear = fade(t, BREATH_START - 1.5, BREATH_END + 1.5, 1.2);
+  // before / after the exercise the circle rests at a small, gentle size
+  const size = (t >= BREATH_START && t < BREATH_END) ? breathSize(t) : 0;
+  const rMin = 70, rMax = 190;
+  const r = lerp(rMin, rMax, size);
+  const cx = W / 2, cy = H / 2 - 40;
+  if (!inBreath) return;
+
+  ctx.save();
+  ctx.globalAlpha = appear;
+  // outer glow
+  const glow = ctx.createRadialGradient(cx, cy, r * 0.6, cx, cy, r * 1.9);
+  glow.addColorStop(0, 'rgba(20,184,166,0.35)');
+  glow.addColorStop(1, 'rgba(20,184,166,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, 0, Math.PI * 2); ctx.fill();
+  // main circle
+  const fill = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+  fill.addColorStop(0, '#5eead4');
+  fill.addColorStop(1, '#0d9488');
+  ctx.fillStyle = fill;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  // fixed outer ring = "full breath" target
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 10]);
+  ctx.beginPath(); ctx.arc(cx, cy, rMax, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  // label + counter, only during the real breathing cycles
+  if (t >= BREATH_START && t < BREATH_END) {
+    const p = (t - BREATH_START) % CYCLE;
+    const inhale = p < BREATH_IN;
+    const count = inhale ? Math.floor(p) + 1 : Math.floor(p - BREATH_IN) + 1;
+    ctx.save();
+    ctx.globalAlpha = appear;
+    ctx.fillStyle = '#04201d';
+    ctx.textAlign = 'center';
+    ctx.font = '700 64px system-ui, sans-serif';
+    ctx.fillText(String(count), cx, cy + 22);
+    ctx.restore();
+
+    // breath subtitle
+    const label = inhale ? 'Breathe in…' : 'Breathe out…';
+    const phaseStart = inhale ? 0 : BREATH_IN;
+    const phaseEnd = inhale ? BREATH_IN : CYCLE;
+    drawSubtitle([label], fade(p, phaseStart, phaseEnd, 0.4));
+    // small breath counter at the top
+    const n = Math.floor((t - BREATH_START) / CYCLE) + 1;
+    ctx.save();
+    ctx.fillStyle = 'rgba(203,213,225,0.6)';
+    ctx.textAlign = 'center';
+    ctx.font = '500 24px system-ui, sans-serif';
+    ctx.fillText(`Breath ${n} of ${CYCLES}`, W / 2, 70);
+    ctx.restore();
+  }
+}
+
+function drawSubtitle(lines, alpha) {
+  if (alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center';
+  ctx.font = '600 42px system-ui, sans-serif';
+  const lh = 58;
+  const yBase = H - 90 - (lines.length - 1) * lh;
+  // measure for a soft dark plate behind the text
+  const widest = Math.max(...lines.map(l => ctx.measureText(l).width));
+  const plateH = lines.length * lh + 20;
+  ctx.fillStyle = 'rgba(8,15,28,0.55)';
+  const px = W / 2 - widest / 2 - 28, pw = widest + 56, py = yBase - 48;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(px, py, pw, plateH, 16); else ctx.rect(px, py, pw, plateH);
+  ctx.fill();
+  ctx.fillStyle = '#f1f5f9';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, yBase + i * lh));
+  ctx.restore();
+}
+
+// text floating in the middle for the intro/outro scenes (gentle rise)
+function draw(t) {
+  background(t);
+  circle(t);
+  for (const sub of SUBS) {
+    if (t >= sub.s && t <= sub.e) {
+      const a = fade(t, sub.s, sub.e, 0.6);
+      // intro/outro lines are big and centered; breathing uses the bottom
+      const rise = (1 - ease((t - sub.s) / 0.8)) * 14;
+      ctx.save();
+      ctx.translate(0, rise);
+      drawBig(sub.t, a);
+      ctx.restore();
+    }
+  }
+}
+
+function drawBig(lines, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f1f5f9';
+  ctx.font = '600 54px system-ui, sans-serif';
+  const lh = 74;
+  const y0 = H / 2 - ((lines.length - 1) * lh) / 2 + 14;
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, y0 + i * lh));
+  ctx.restore();
+}
+
+// ---- player --------------------------------------------------------------
+let startedAt = null, rafId = null, recorder = null, chunks = [];
+const statusEl = document.getElementById('status');
+
+function frame(now) {
+  const t = (now - startedAt) / 1000;
+  draw(Math.min(t, DURATION));
+  if (t < DURATION) { rafId = requestAnimationFrame(frame); }
+  else { stopPlay(); }
+}
+function startPlay() {
+  cancelAnimationFrame(rafId);
+  startedAt = performance.now();
+  rafId = requestAnimationFrame(frame);
+  statusEl.textContent = 'Playing…';
+}
+function stopPlay() {
+  statusEl.textContent = recorder ? 'Saving…' : 'Done';
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+}
+document.getElementById('play').onclick = () => { recorder = null; startPlay(); };
+
+document.getElementById('rec').onclick = () => {
+  const stream = canvas.captureStream(30);          // 30 frames per second
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+    ? 'video/webm;codecs=vp9' : 'video/webm';
+  chunks = [];
+  recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+  recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+  recorder.onstop = () => {
+    const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'one-calm-minute.webm'; a.click();
+    statusEl.textContent = 'Saved one-calm-minute.webm (check Downloads)';
+    recorder = null;
+  };
+  recorder.start();
+  startPlay();
+  statusEl.textContent = 'Recording… keep this tab open and visible (74 s)';
+};
+
+draw(0.5);   // first frame preview
+window.__draw = draw;   // lets us inspect any second from the console
+</script>
+</body>
+</html>

@@ -60,7 +60,7 @@ export interface TextElement extends BaseElement {
   /** -100 (smile) … 100 (arch); 0/unset = straight */
   curve?: number;
   /** display-only transform of the text */
-  textCase?: "upper" | "lower" | "title";
+  textCase?: "upper" | "lower" | "title" | "sentence" | "camel";
   /** display-only bullet / numbered list */
   list?: "bullet" | "number";
 }
@@ -176,6 +176,9 @@ export interface Page {
   title?: string;
   background: string;
   elements: DesignElement[];
+  /** own size for this page; when missing the page uses the design size */
+  width?: number;
+  height?: number;
   hidden?: boolean;
   locked?: boolean;
   /** seconds this page shows in a video / auto-play (default 5) */

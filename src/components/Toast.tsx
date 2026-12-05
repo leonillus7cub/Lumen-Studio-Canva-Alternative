@@ -30,8 +30,8 @@ function ConfirmHost() {
   }, [cur]);
   if (!cur) return null;
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onMouseDown={() => answer(false)}>
-      <div role="alertdialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-5 text-[#1d1b33] shadow-2xl" style={{ background: "#ffffff", color: "#1d1b33" }}>
+    <div className="lumen-fade fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onMouseDown={() => answer(false)}>
+      <div role="alertdialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()} className="lumen-pop w-full max-w-sm rounded-2xl bg-white p-5 text-[#1d1b33] shadow-2xl" style={{ background: "#ffffff", color: "#1d1b33" }}>
         <div className="flex items-start gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: cur.danger ? "#fde8e8" : "#f1edff", color: cur.danger ? "#b42318" : "#5b3ff0" }}>
             {cur.danger ? <Trash2 size={18} /> : <AlertCircle size={18} />}
@@ -76,7 +76,7 @@ export default function Toast() {
       <ConfirmHost />
       {t && (
         <div role="status" className="pointer-events-none fixed bottom-16 left-1/2 z-[200] -translate-x-1/2">
-          <div key={t.id} className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-white shadow-lg ${t.kind === "ok" ? "bg-[#1d1b33]" : "bg-[#b42318]"}`}>
+          <div key={t.id} className={`lumen-rise flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-white shadow-lg ${t.kind === "ok" ? "bg-[#1d1b33]" : "bg-[#b42318]"}`}>
             {t.kind === "ok" ? <Check size={16} /> : <AlertCircle size={16} />} {t.message}
           </div>
         </div>

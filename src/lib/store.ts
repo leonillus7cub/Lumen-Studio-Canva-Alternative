@@ -49,6 +49,8 @@ interface EditorState {
   copySelected: () => number;
   /** Ctrl+V: paste remembered elements onto the active page. */
   paste: () => boolean;
+  /** The design with the size of the active page (what "add an element" should be centered in). */
+  pageDesign: () => Design | null;
   /** Move (or copy) elements to another page. `delta` shifts their positions. */
   transferElements: (ids: string[], toPageId: string, delta: { dx: number; dy: number }, copy?: boolean) => void;
   reorder: (id: string, dir: "up" | "down" | "top" | "bottom") => void;
@@ -82,6 +84,12 @@ function clone<T>(d: T): T {
   }
   return o as T;
 }
+
+/** Size of one page: its own size, or the design default. */
+export const pageSize = (d: { width: number; height: number }, p?: { width?: number; height?: number } | null) => ({
+  width: p?.width ?? d.width,
+  height: p?.height ?? d.height,
+});
 
 export const activePage = (s: { design: Design | null; activePageId: string }): Page | null =>
   s.design ? s.design.pages.find((p) => p.id === s.activePageId) ?? s.design.pages[0] : null;
@@ -202,6 +210,12 @@ export const useEditor = create<EditorState>((set, get) => ({
     clipboard = { pageId: page.id, elements: clone(page.elements.filter((e) => selectedIds.includes(e.id))), pastes: 0 };
     return clipboard.elements.length;
   },
+  pageDesign: () => {
+    const { design } = get();
+    if (!design) return null;
+    const { width, height } = pageSize(design, activePage(get()));
+    return { ...design, width, height };
+  },
   paste: () => {
     const page = activePage(get());
     if (!page || !clipboard?.elements.length) return false;
@@ -274,7 +288,8 @@ export const useEditor = create<EditorState>((set, get) => ({
     get().update((d) => {
       const i = afterId ? d.pages.findIndex((p) => p.id === afterId) : d.pages.length - 1;
       const pages = [...d.pages];
-      pages.splice(i + 1, 0, { id, background: "#ffffff", elements: [] });
+      const ref = d.pages[i];
+      pages.splice(i + 1, 0, { id, background: "#ffffff", elements: [], ...(ref?.width ? { width: ref.width, height: ref.height } : {}) });
       return { ...d, pages };
     });
     set({ activePageId: id, selectedIds: [] });

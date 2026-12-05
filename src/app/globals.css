@@ -24,3 +24,49 @@ body {
 @keyframes lumen-tip-in-up { from { opacity: 0; transform: translate(-50%, calc(-100% + 3px)); } to { opacity: 1; transform: translate(-50%, -100%); } }
 .lumen-tip { animation: lumen-tip-in 120ms ease-out both; }
 .lumen-tip.lumen-tip-up { animation-name: lumen-tip-in-up; }
+
+/* ---- Motion & interaction polish ---- */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+/* Every button answers the press */
+button:not(:disabled):not([data-no-press]):active,
+a[role="button"]:active {
+  transform: scale(0.97);
+}
+@layer base {
+  button {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-timing-function: var(--ease-out);
+    transition-duration: 150ms;
+  }
+}
+
+/* Overlays fade, dialogs rise in from a barely smaller size (never from scale 0) */
+@keyframes lumen-fade { from { opacity: 0; } }
+@keyframes lumen-pop { from { opacity: 0; transform: scale(0.96) translateY(6px); } }
+@keyframes lumen-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes lumen-panel { from { opacity: 0; transform: translateX(-6px); } }
+.lumen-fade { animation: lumen-fade 180ms var(--ease-out) both; }
+.lumen-pop { animation: lumen-pop 220ms var(--ease-out) both; }
+.lumen-rise { animation: lumen-rise 240ms var(--ease-out) both; }
+.lumen-panel { animation: lumen-panel 180ms var(--ease-out) both; }
+
+/* Hover lift only where hover exists (not on touch) */
+@media (hover: hover) and (pointer: fine) {
+  .lumen-lift { transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out); }
+  .lumen-lift:hover { transform: translateY(-3px); box-shadow: 0 10px 24px -10px rgba(60, 40, 140, 0.35); }
+}
+
+/* Visible keyboard focus */
+:focus-visible { outline: 2px solid #7c5cff; outline-offset: 2px; }
+canvas:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+
+/* Reduced motion: keep fades, drop movement */
+@media (prefers-reduced-motion: reduce) {
+  .lumen-pop, .lumen-rise, .lumen-panel { animation-name: lumen-fade; }
+  button:not(:disabled):active { transform: none; }
+  .lumen-lift:hover { transform: none; }
+}

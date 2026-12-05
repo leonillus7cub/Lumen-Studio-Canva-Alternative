@@ -5,7 +5,7 @@ import { Lock, Unlock, CopyPlus, Trash2, Ellipsis, RotateCw, Move } from "lucide
 import { Stage, Layer, Rect, Group, Text, TextPath, Ellipse, Line, Arrow, Path, Image as KImage, Transformer } from "react-konva";
 import Konva from "konva";
 import { loadPrivateFonts } from "@/lib/fonts";
-import { useEditor } from "@/lib/store";
+import { useEditor, pageSize } from "@/lib/store";
 import { stageHandle } from "@/lib/stageRef";
 import { shapePathData } from "@/lib/shapes";
 import { chartPrims, coverRect, frameOf, konvaGradient, placeholderPrims, svgPrims, tablePrims } from "@/lib/prims";
@@ -224,6 +224,8 @@ export function displayText(el: TextElement) {
   if (el.textCase === "upper") t = t.toUpperCase();
   else if (el.textCase === "lower") t = t.toLowerCase();
   else if (el.textCase === "title") t = t.toLowerCase().replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
+  if (el.textCase === "sentence") t = t.toLowerCase().replace(/(^|[.!?]\s+|\n)(\S)/g, (_, a, b) => a + b.toUpperCase());
+  else if (el.textCase === "camel") t = t.split("\n").map((line) => line.toLowerCase().replace(/[^\p{L}\p{N}]+(\p{L}|\p{N})/gu, (_, c) => c.toUpperCase()).replace(/[^\p{L}\p{N}]+$/u, "")).join("\n");
   if (el.list) t = t.split("\n").map((l, i) => (el.list === "bullet" ? "\u2022 " : `${i + 1}. `) + l).join("\n");
   return t;
 }
@@ -266,7 +268,12 @@ function TextNode({ el, hidden }: { el: TextElement; hidden: boolean }) {
 
   const layers: React.ReactNode[] = [];
   const copy = (key: string, extra: Record<string, unknown>) => <Text key={key} {...common} width={w} listening={false} opacity={opacity} {...extra} />;
-  if (fx === "background") layers.push(<Rect key="bg" width={w} height={el.height} fill={ec} cornerRadius={el.fontSize * 0.2 * k * 2} opacity={opacity} listening={false} />);
+  if (fx === "background") {
+    // The highlight grows past the text box on every side; intensity makes it roomier (taller top and bottom).
+    const padY = el.fontSize * (0.18 + 0.5 * k);
+    const padX = el.fontSize * (0.22 + 0.35 * k);
+    layers.push(<Rect key="bg" x={-padX} y={-padY} width={w + padX * 2} height={el.height + padY * 2} fill={ec} cornerRadius={Math.min(el.fontSize * (0.15 + 0.4 * k), (el.height + padY * 2) / 2)} opacity={opacity} listening={false} />);
+  }
   if (fx === "echo") {
     layers.push(copy("e2", { x: u * 5 * k * 2, y: u * 5 * k * 2, fill: ec, opacity: opacity * 0.35 }));
     layers.push(copy("e1", { x: u * 2.5 * k * 2, y: u * 2.5 * k * 2, fill: ec, opacity: opacity * 0.6 }));
@@ -342,6 +349,7 @@ function hideGhost(remove = false) {
 
 export default function CanvasStage({ page, readOnly = false }: { page: Page; readOnly?: boolean }) {
   const design = useEditor((s) => s.design)!;
+  const { width: pw, height: ph } = pageSize(design, page);
   const zoom = useEditor((s) => s.zoom);
   const activePageId = useEditor((s) => s.activePageId);
   const isActive = activePageId === page.id;
@@ -425,8 +433,15 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     return () => window.removeEventListener("lumen-fonts-changed", bump);
   }, []);
   useEffect(() => {
-    const used = Array.from(new Set(elements.filter((e) => e.type === "text").map((e) => `${(e as TextElement).fontStyle.replace("normal", "")} 48px "${(e as TextElement).fontFamily}"`.trim())));
-    Promise.all(used.map((f) => document.fonts.load(f).catch(() => []))).then(() => {
+    // Pass the real text so unicode-range subsets (Khmer, etc.) are fetched too, not just Latin.
+    const used = new Map<string, string>();
+    for (const e of elements) {
+      if (e.type !== "text") continue;
+      const t = e as TextElement;
+      const f = `${t.fontStyle.replace("normal", "")} 48px "${t.fontFamily}"`.trim();
+      used.set(f, (used.get(f) ?? "") + t.text);
+    }
+    Promise.all(Array.from(used, ([f, txt]) => document.fonts.load(f, txt.slice(0, 400)).catch(() => []))).then(() => {
       stageRef.current?.find("Text").forEach((t) => (t as Konva.Text).fontFamily((t as Konva.Text).fontFamily()));
       stageRef.current?.batchDraw();
     });
@@ -494,7 +509,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     const cy = box.y + box.height / 2;
     let v: number | null = null;
     let h: number | null = null;
-    for (const target of [0, design.width / 2, design.width]) {
+    for (const target of [0, pw / 2, pw]) {
       for (const edge of [box.x, cx, box.x + box.width]) {
         if (Math.abs(edge - target) < SNAP / zoom) {
           node.x(node.x() + (target - edge));
@@ -502,7 +517,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
         }
       }
     }
-    for (const target of [0, design.height / 2, design.height]) {
+    for (const target of [0, ph / 2, ph]) {
       for (const edge of [box.y, cy, box.y + box.height]) {
         if (Math.abs(edge - target) < SNAP / zoom) {
           node.y(node.y() + (target - edge));
@@ -671,7 +686,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
         st.select([frame.id], page.id);
         continue;
       }
-      const max = Math.min(design.width, design.height) * 0.5;
+      const max = Math.min(pw, ph) * 0.5;
       const s = Math.min(1, max / Math.max(w, h));
       st.select([], page.id);
       st.addElement(makeImage(url, w * s, h * s, { x: pos.x / zoom - (w * s) / 2 + i * 30, y: pos.y / zoom - (h * s) / 2 + i * 30 }));
@@ -690,7 +705,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     <div
       data-page={page.id}
       className={`relative shrink-0 shadow-[0_8px_40px_rgba(15,23,42,0.18)] data-[drop-target=1]:outline data-[drop-target=1]:outline-4 data-[drop-target=1]:outline-[#7c5cff] ${page.hidden ? "opacity-40" : ""} ${isActive && !readOnly ? "outline outline-2 outline-offset-2 outline-[#7c5cff]/40" : ""}`}
-      style={{ width: design.width * zoom, height: design.height * zoom }}
+      style={{ width: pw * zoom, height: ph * zoom }}
       onDragOver={(e) => {
         if (readOnly) return;
         e.preventDefault();
@@ -700,15 +715,15 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     >
       <Stage
         ref={stageRef}
-        width={design.width * zoom}
-        height={design.height * zoom}
+        width={pw * zoom}
+        height={ph * zoom}
         scaleX={zoom}
         scaleY={zoom}
         onMouseDown={clickEmpty}
         onTouchStart={clickEmpty}
       >
         <Layer listening={!readOnly}>
-          <Rect name="page-bg" x={0} y={0} width={design.width} height={design.height} fill={page.background} />
+          <Rect name="page-bg" x={0} y={0} width={pw} height={ph} fill={page.background} />
           {elements.map((el) => (
             <Group
               key={el.id}
@@ -769,10 +784,10 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
             );
           })()}
           {guides.v !== null && (
-            <Line name="guide" points={[guides.v, 0, guides.v, design.height]} stroke="#ff3d8b" strokeWidth={1 / zoom} dash={[6 / zoom, 4 / zoom]} />
+            <Line name="guide" points={[guides.v, 0, guides.v, ph]} stroke="#ff3d8b" strokeWidth={1 / zoom} dash={[6 / zoom, 4 / zoom]} />
           )}
           {guides.h !== null && (
-            <Line name="guide" points={[0, guides.h, design.width, guides.h]} stroke="#ff3d8b" strokeWidth={1 / zoom} dash={[6 / zoom, 4 / zoom]} />
+            <Line name="guide" points={[0, guides.h, pw, guides.h]} stroke="#ff3d8b" strokeWidth={1 / zoom} dash={[6 / zoom, 4 / zoom]} />
           )}
           {!readOnly && <Transformer
             ref={trRef}
@@ -811,7 +826,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
         return (
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            style={{ left: Math.max(60, Math.min(cx, design.width * zoom - 60)), top, transform: "translateX(-50%)" }}
+            style={{ left: Math.max(60, Math.min(cx, pw * zoom - 60)), top, transform: "translateX(-50%)" }}
             className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[#e7e5ef] bg-white px-1.5 py-1 shadow-lg"
           >
             <Btn title={t.locked ? "Unlock" : "Lock"} onClick={() => updateElement(t.id, { locked: !t.locked })}>
@@ -925,7 +940,13 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
             padding: 0,
             margin: 0,
           }}
-          onFocus={(e) => e.currentTarget.select()}
+          onFocus={(e) => {
+            // select everything only the first time; coming back from the emoji / symbol panel must keep the caret
+            if (!e.currentTarget.dataset.ready) {
+              e.currentTarget.dataset.ready = "1";
+              e.currentTarget.select();
+            }
+          }}
           onInput={(e) => {
             const t = e.currentTarget;
             t.style.height = "auto";
@@ -936,9 +957,20 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
             e.stopPropagation();
           }}
           onBlur={(e) => {
-            const val = e.currentTarget.value;
-            if (val !== editing.text) updateElement(editing.id, { text: val } as Partial<TextElement>);
-            setEditingText(null);
+            const ta = e.currentTarget;
+            const finish = () => {
+              const val = ta.value;
+              if (val !== editing.text) updateElement(editing.id, { text: val } as Partial<TextElement>);
+              setEditingText(null);
+            };
+            // The Windows emoji / symbols panel (Win + .) and IME pickers are separate windows: the box loses focus but
+            // the user is not done. Stay in edit mode while the whole page is unfocused.
+            setTimeout(() => {
+              if (!ta.isConnected) return;
+              if (!document.hasFocus() && document.activeElement === ta) return;
+              if (document.activeElement === ta) return;
+              finish();
+            }, 150);
           }}
         />
       )}

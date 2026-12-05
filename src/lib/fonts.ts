@@ -42,6 +42,7 @@ export const privateFontsReady = () => privateReady === true;
 /** Fonts offered in the editor: your own fonts plus Google Fonts (free, open licenses). */
 export const FONT_GROUPS: { label: string; fonts: string[]; local?: boolean }[] = [
   { ...LOCAL_FONT_GROUP, local: true },
+  { label: "Khmer · ខ្មែរ", fonts: ["Noto Sans Khmer", "Noto Serif Khmer", "Kantumruy Pro", "Hanuman", "Battambang", "Nokora", "Content", "Suwannaphum", "Siemreap", "Moul", "Koulen", "Bayon", "Bokor", "Dangrek", "Angkor", "Metal", "Moulpali", "Odor Mean Chey", "Preahvihear", "Taprom", "Freehand", "Fasthand", "Chenla", "Khmer"] },
   { label: "Clean sans", fonts: ["Inter", "Poppins", "Montserrat", "Space Grotesk", "Raleway", "Nunito", "Work Sans", "Oswald"] },
   { label: "Serif", fonts: ["Playfair Display", "DM Serif Display", "Abril Fatface", "Lora", "Merriweather", "Roboto Slab"] },
   { label: "Bold display", fonts: ["Bebas Neue", "Anton", "Archivo Black", "Alfa Slab One", "Titan One", "Lilita One", "Bowlby One", "Russo One", "Black Ops One"] },
@@ -72,6 +73,13 @@ const WEIGHTED: Record<string, string> = {
   Comfortaa: "wght@400;700",
   "Baloo 2": "wght@400;700",
   Kalam: "wght@400;700",
+  "Noto Sans Khmer": "wght@400;700",
+  "Noto Serif Khmer": "wght@400;700",
+  "Kantumruy Pro": "wght@400;700",
+  Hanuman: "wght@400;700",
+  Battambang: "wght@400;700",
+  Nokora: "wght@400;700",
+  Content: "wght@400;700",
 };
 
 /** Split into a few stylesheet URLs so one bad family can never block all fonts. */

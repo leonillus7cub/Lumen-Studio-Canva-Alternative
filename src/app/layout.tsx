@@ -6,6 +6,7 @@ import { themeScript } from "@/components/ThemeToggle";
 import { fontCssUrls } from "@/lib/fonts";
 import { PwaSetup } from "@/components/Pwa";
 import Tooltips from "@/components/Tooltips";
+import UpdateWatcher from "@/components/UpdateWatcher";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -62,6 +63,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="antialiased">
         <PwaSetup />
         <Tooltips />
+        <UpdateWatcher />
         {children}
       </body>
     </html>

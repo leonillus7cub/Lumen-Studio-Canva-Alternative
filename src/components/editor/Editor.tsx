@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { usePanels } from "@/lib/panels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { activePage, useEditor } from "@/lib/store";
+import { activePage, pageSize, useEditor } from "@/lib/store";
 import { copyPageImage, toast, LUMEN_CLIP, pasteImageBlob, pasteImageUrl } from "@/lib/clipboard";
 import Toast from "@/components/Toast";
 import { DesignDropZone } from "@/components/DesignFiles";
@@ -19,11 +19,12 @@ import ContextToolbar from "./ContextToolbar";
 import CropModal from "./CropModal";
 import MagicEraser from "./MagicEraser";
 import BottomBar from "./BottomBar";
+import EditorSkeleton from "./EditorSkeleton";
 import { ChevronUp, ChevronDown, Eye, EyeOff, Lock, Unlock, CopyPlus, Trash2, FilePlus2, Plus } from "lucide-react";
 
 /** Single-key shortcuts that drop a new element in the middle of the page. */
 function addCenteredText() {
-  const d = useEditor.getState().design!;
+  const d = useEditor.getState().pageDesign()!;
   const w = Math.round(d.width * 0.6);
   const fontSize = Math.round(d.width / 18);
   const id = useEditor.getState().addElement(
@@ -64,7 +65,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
   }, []);
 
   const fit = useCallback(() => {
-    const d = useEditor.getState().design;
+    const d = useEditor.getState().pageDesign();
     const area = areaRef.current;
     if (!d || !area) return;
     const z = Math.min((area.clientWidth - 100) / d.width, (area.clientHeight - 150) / d.height);
@@ -76,6 +77,44 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
     fit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [design?.id, design?.width, design?.height, fit]);
+
+  // Remember where you were (page, zoom, scroll) so reopening a tab puts you back there.
+  const viewKey = `lumen-view:${initial.id}`;
+  const viewRestored = useRef(false);
+  const viewTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastView = useRef<{ page: string; zoom: number; top: number; left: number } | null>(null);
+  const saveView = useCallback(() => {
+    const area = areaRef.current;
+    const st = useEditor.getState();
+    if (area && st.design?.id === initial.id) lastView.current = { page: st.activePageId, zoom: st.zoom, top: area.scrollTop, left: area.scrollLeft };
+    if (lastView.current && viewRestored.current) {
+      try { localStorage.setItem(viewKey, JSON.stringify(lastView.current)); } catch {}
+    }
+  }, [initial.id, viewKey]);
+  useEffect(() => {
+    if (!design || design.id !== initial.id || viewRestored.current) return;
+    let v: { page?: string; zoom?: number; top?: number; left?: number } | null = null;
+    try { v = JSON.parse(localStorage.getItem(viewKey) || "null"); } catch {}
+    if (!v || typeof v.page !== "string" || !design.pages.some((pg) => pg.id === v!.page)) { viewRestored.current = true; return; }
+    const st = useEditor.getState();
+    if (typeof v.zoom === "number") st.setZoom(v.zoom);
+    st.setActivePage(v.page);
+    const saved = v;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const area = areaRef.current;
+      if (area) {
+        if (saved.top) { area.scrollTop = saved.top; area.scrollLeft = saved.left ?? 0; }
+        else document.querySelector(`[data-page="${saved.page}"]`)?.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      }
+      viewRestored.current = true;
+    }));
+  }, [design, initial.id, viewKey]);
+  const activePageId = useEditor((s) => s.activePageId);
+  useEffect(() => { saveView(); }, [saveView, activePageId, zoom]);
+  useEffect(() => {
+    window.addEventListener("pagehide", saveView);
+    return () => { window.removeEventListener("pagehide", saveView); saveView(); };
+  }, [saveView]);
 
   useEffect(() => {
     window.addEventListener("resize", fit);
@@ -104,7 +143,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
       try {
         let thumbnail = design.thumbnail;
         try {
-          thumbnail = exportDataUrl(useEditor.getState().design!.pages[0].id, { pixelRatio: 360 / Math.max(design.width, design.height), mimeType: "image/jpeg", quality: 0.7 }) ?? thumbnail;
+          thumbnail = exportDataUrl(useEditor.getState().design!.pages[0].id, { pixelRatio: 360 / Math.max(pageSize(design, design.pages[0]).width, pageSize(design, design.pages[0]).height), mimeType: "image/jpeg", quality: 0.7 }) ?? thumbnail;
         } catch {
           /* tainted canvas: keep the old thumbnail */
         }
@@ -173,7 +212,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
       // text copied from another app (a Canva text box, a web page…): becomes a text box on the page
       if (text) {
         e.preventDefault();
-        const d = s.design;
+        const d = s.pageDesign()!;
         const style = html.match(/style=["']([^"']*)["']/i)?.[1] ?? "";
         const color = style.match(/(?:^|;)\s*color:\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i)?.[1];
         const size = Number(style.match(/font-size:\s*([\d.]+)px/i)?.[1]);
@@ -202,7 +241,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
             if (it.types.includes("text/plain")) {
               const t = (await (await it.getType("text/plain")).text()).trim();
               if (t && !t.startsWith(LUMEN_CLIP)) {
-                const d = s.design;
+                const d = s.pageDesign()!;
                 const fontSize = Math.round(d.width / 20);
                 const width = Math.min(d.width * 0.8, 900);
                 const id = s.addElement(makeText({ text: t.slice(0, 5000), x: Math.round((d.width - width) / 2), y: Math.round(d.height / 2 - fontSize), width, height: Math.round(fontSize * 1.4), fontSize }));
@@ -358,7 +397,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
     };
   }, [fit]);
 
-  if (!design || design.id !== initial.id) return <div className="flex h-screen items-center justify-center text-sm text-[#6b6785]">Loading editor…</div>;
+  if (!design || design.id !== initial.id) return <EditorSkeleton />;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#f1f0f6]">
@@ -372,6 +411,8 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
             if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasArea) useEditor.getState().select([]);
           }}
           onScroll={(e) => {
+            clearTimeout(viewTimer.current);
+            viewTimer.current = setTimeout(saveView, 200);
             const st = useEditor.getState();
             if (st.selectedIds.length || st.editingTextId) return;
             const area = e.currentTarget;
@@ -394,14 +435,14 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
           <div data-canvas-area="1" className="flex min-h-full min-w-full flex-col items-center gap-2 px-10 pb-16 pt-4" style={{ width: "max-content" }}>
             {design.pages.map((p, i) => (
               <div key={p.id} className="flex flex-col items-center" onMouseDown={() => useEditor.getState().setActivePage(p.id)}>
-                <PageHeader page={p} index={i} count={design.pages.length} width={Math.max(260, design.width * zoom)} compact={design.width * zoom < 360} />
+                <PageHeader page={p} index={i} count={design.pages.length} width={Math.max(260, pageSize(design, p).width * zoom)} compact={pageSize(design, p).width * zoom < 360} />
                 <CanvasStage page={p} />
               </div>
             ))}
             <button
               onClick={() => useEditor.getState().addPage()}
               className="mt-4 flex items-center gap-2 rounded-lg border border-[#d6d3e4] bg-white px-6 py-2.5 text-sm font-medium text-[#4a4662] hover:border-[#7c5cff] hover:text-[#5b3ff0]"
-              style={{ width: Math.max(160, Math.min(560, design.width * zoom)) }}
+              style={{ width: Math.max(160, Math.min(560, pageSize(design, design.pages[design.pages.length - 1]).width * zoom)) }}
             >
               <span className="mx-auto flex items-center gap-2">
                 <Plus size={16} /> Add page
