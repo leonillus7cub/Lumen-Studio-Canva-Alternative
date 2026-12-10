@@ -16,6 +16,8 @@ import { tablePrims, chartPrims, coverRect, cssGradient, FRAME_PRESETS, frameGeo
 import { CHART_PRESETS, DECOR, DIVIDERS, GRADIENTS, loadIconPresets, loadIosIconPresets, STICKERS, type GraphicPreset } from "@/lib/graphics";
 import { SvgPrims } from "./Prims";
 import WebResults from "./WebResults";
+import UploadFontButton from "./UploadFontButton";
+import { useUserFonts } from "@/lib/userFonts";
 import { TileSkeleton } from "@/components/Skeletons";
 import { LINE_PRESETS, SHAPE_PRESETS, shapePathData } from "@/lib/shapes";
 import { deleteUpload, listUploads, uploadImage, type UploadItem } from "@/lib/storage";
@@ -758,6 +760,7 @@ function ElementsPanel() {
 }
 
 function TextPanel() {
+  const myFonts = useUserFonts();
   const add = (text: string, fontSize: number, fontStyle = "normal", fontFamily = "Inter") => {
     const d = useEditor.getState().pageDesign()!;
     const w = Math.round(d.width * 0.7);
@@ -777,6 +780,16 @@ function TextPanel() {
       <button onClick={() => add("Add a little bit of body text", 36)} className="w-full rounded-lg bg-[#f4f3f8] px-4 py-3 text-left text-sm hover:bg-[#ebe8f7]">
         Add a little bit of body text
       </button>
+      <PanelTitle>
+        <span className="mt-4 block">My fonts</span>
+      </PanelTitle>
+      <UploadFontButton className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#7c5cff] py-2.5 text-sm font-semibold text-white hover:bg-[#6a4cf0] disabled:opacity-60" />
+      {myFonts.map((f) => (
+        <button key={f} title={`Add text in ${f}`} onClick={() => add(f, 90, "normal", f)} className="w-full truncate rounded-lg border border-[#e7e5ef] px-4 py-3 text-center text-2xl hover:border-[#7c5cff]" style={{ fontFamily: `"${f}"` }}>
+          {f}
+        </button>
+      ))}
+      <p className="text-[11px] leading-snug text-[#8a86a0]">TTF, OTF or WOFF. Fonts stay in this browser, so someone you share a design with won’t see them. Only use fonts you have a licence for.</p>
       <PanelTitle>
         <span className="mt-4 block">Font combos</span>
       </PanelTitle>

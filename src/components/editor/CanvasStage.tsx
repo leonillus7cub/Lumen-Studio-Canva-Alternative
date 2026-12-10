@@ -6,6 +6,7 @@ import { Lock, Unlock, CopyPlus, Trash2, Ellipsis, RotateCw, Move } from "lucide
 import { Stage, Layer, Rect, Group, Text, TextPath, Ellipse, Line, Arrow, Path, Image as KImage, Transformer } from "react-konva";
 import Konva from "konva";
 import { loadPrivateFonts } from "@/lib/fonts";
+import { loadUserFonts } from "@/lib/userFonts";
 import { useEditor, pageSize } from "@/lib/store";
 import { stageHandle } from "@/lib/stageRef";
 import { SNAP, nearest, snapBox, snapLines, type Box } from "@/lib/snap";
@@ -206,6 +207,8 @@ function FrameNode({ el, adjusting, highlight, zoom }: { el: FrameElement; adjus
 
 /** Width of the text on one line per paragraph (capped at the page width), plus a hair for italic overhang. */
 const measurer = typeof window !== "undefined" ? new Konva.Text({}) : null;
+/** Konva keeps the old measurements when no attribute changed, even though the font has since loaded. */
+const remeasure = (t: Konva.Text) => (t as unknown as { _setTextData: () => void })._setTextData();
 export function fitTextWidth(el: TextElement, maxW: number) {
   if (!measurer) return el.width;
   measurer.setAttrs({
@@ -218,6 +221,7 @@ export function fitTextWidth(el: TextElement, maxW: number) {
     width: undefined,
     wrap: "none",
   });
+  remeasure(measurer);
   return Math.min(maxW, Math.ceil(measurer.width() + Math.max(2, el.fontSize * 0.04)));
 }
 
@@ -246,6 +250,7 @@ export function arcGeometry(el: TextElement, curve = el.curve ?? 0) {
       width: undefined,
       wrap: "none",
     });
+    remeasure(measurer);
   }
   const tw = Math.max(10, measurer ? measurer.width() : el.width);
   const theta = Math.min(Math.PI * 2 - 0.02, Math.max(0.05, (Math.abs(curve) / 100) * Math.PI * 2));
@@ -465,8 +470,10 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
 
   // Redraw once web fonts finish loading so text measures correctly
   const [fontsTick, setFontsTick] = useState(0);
+  const [measured, setMeasured] = useState(0); // goes up once the fonts in use are ready to be measured
   useEffect(() => {
     loadPrivateFonts();
+    loadUserFonts();
     const bump = () => setFontsTick((n) => n + 1);
     window.addEventListener("lumen-fonts-changed", bump);
     return () => window.removeEventListener("lumen-fonts-changed", bump);
@@ -481,8 +488,9 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       used.set(f, (used.get(f) ?? "") + t.text);
     }
     Promise.all(Array.from(used, ([f, txt]) => document.fonts.load(f, txt.slice(0, 400)).catch(() => []))).then(() => {
-      stageRef.current?.find("Text").forEach((t) => (t as Konva.Text).fontFamily((t as Konva.Text).fontFamily()));
+      stageRef.current?.find("Text").forEach((t) => remeasure(t as Konva.Text));
       stageRef.current?.batchDraw();
+      setMeasured((n) => n + 1);
     });
   }, [elements, fontsTick]);
 
@@ -737,7 +745,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
         ),
       },
     }));
-  }, [elements, page.id]);
+  }, [elements, page.id, measured]);
 
   const onDouble = (el: DesignElement) => {
     if (pageLocked || el.locked) return;

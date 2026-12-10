@@ -1,6 +1,6 @@
 /** Fonts bundled with the app in public/fonts/custom (see app/custom-fonts.css). */
 export const LOCAL_FONT_GROUP = {
-  label: "Your fonts",
+  label: "Built in",
   fonts: ["Roboto", "Roboto Thin", "Roboto Light", "Roboto Medium", "Roboto Black", "Roboto Condensed"],
 };
 
