@@ -10,6 +10,7 @@ import Toast from "@/components/Toast";
 import { DesignDropZone } from "@/components/DesignFiles";
 import { saveDesign } from "@/lib/storage";
 import { exportDataUrl } from "@/lib/stageRef";
+import { useMarquee } from "./useMarquee";
 import type { Design, Page, TextElement } from "@/lib/types";
 import Sidebar, { addShape } from "./Sidebar";
 import { makeText } from "@/lib/elements";
@@ -58,6 +59,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const areaRef = useRef<HTMLDivElement>(null);
+  const { marquee, start: startMarquee } = useMarquee(areaRef);
   const zoomAtRef = useRef<(factor: number, clientX?: number, clientY?: number) => void>(() => {});
 
   useEffect(() => {
@@ -426,6 +428,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
             e.preventDefault();
             setMenu({ x: e.clientX, y: e.clientY });
           }}
+          onMouseDownCapture={startMarquee}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasArea) useEditor.getState().select([]);
           }}
@@ -453,7 +456,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
           <ContextToolbar />
           <div data-canvas-area="1" className="flex min-h-full min-w-full flex-col items-center gap-2 px-10 pb-16 pt-4" style={{ width: "max-content" }}>
             {design.pages.map((p, i) => (
-              <div key={p.id} className="flex flex-col items-center" onMouseDown={() => useEditor.getState().setActivePage(p.id)}>
+              <div key={p.id} data-canvas-area="1" className="flex flex-col items-center" onMouseDown={() => useEditor.getState().setActivePage(p.id)}>
                 <PageHeader page={p} index={i} count={design.pages.length} width={Math.max(260, pageSize(design, p).width * zoom)} compact={pageSize(design, p).width * zoom < 360} />
                 <CanvasStage page={p} />
               </div>
@@ -474,6 +477,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         <PropertiesPanel />
       </div>
       {menu && <CanvasMenu at={menu} onClose={closeMenu} addText={addCenteredText} />}
+      {marquee && <div style={marquee} className="pointer-events-none fixed z-[60] border border-[#7c5cff] bg-[#7c5cff]/15" />}
       <CropModal />
       <MagicEraser />
       <Toast />
