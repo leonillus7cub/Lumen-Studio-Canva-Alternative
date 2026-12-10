@@ -10,7 +10,7 @@ export const MIN_SIZE = 0.1;
 const MAX_HISTORY = 50;
 
 /** In-app clipboard for Ctrl+C / Ctrl+V of elements. */
-let clipboard: { pageId: string; elements: DesignElement[]; pastes: number } | null = null;
+let clipboard: { pageId: string; elements: DesignElement[]; pastes: number; spot?: string } | null = null;
 
 type StyleClip = { type: DesignElement["type"]; style: Partial<DesignElement> } | null;
 
@@ -56,8 +56,8 @@ interface EditorState {
   recolorSelected: (color: string, commit?: boolean) => void;
   /** Ctrl+C: remember the selected elements (works across pages). */
   copySelected: () => number;
-  /** Ctrl+V: paste remembered elements onto the active page. */
-  paste: () => boolean;
+  /** Ctrl+V: paste remembered elements centred on `at`, or onto the active page when there is no spot. */
+  paste: (at?: { pageId: string; x: number; y: number } | null) => boolean;
   /** The design with the size of the active page (what "add an element" should be centered in). */
   pageDesign: () => Design | null;
   /** Move (or copy) elements to another page. `delta` shifts their positions. */
@@ -285,14 +285,31 @@ export const useEditor = create<EditorState>((set, get) => ({
     const { width, height } = pageSize(design, activePage(get()));
     return { ...design, width, height };
   },
-  paste: () => {
-    const page = activePage(get());
+  paste: (at) => {
+    const page = at ? get().design?.pages.find((p) => p.id === at.pageId) : activePage(get());
     if (!page || !clipboard?.elements.length) return false;
-    // Same page: offset each paste so copies don't hide the original. Other page: same spot.
-    const off = clipboard.pageId === page.id ? 24 * ++clipboard.pastes : 0;
-    const copies = regroup(clipboard.elements.map((e) => ({ ...clone(e), id: nanoid(10), x: e.x + off, y: e.y + off, locked: false })));
-    get().updatePage((p) => ({ ...p, elements: [...p.elements, ...copies] }));
-    set({ selectedIds: copies.map((c) => c.id) });
+    let dx = 0;
+    let dy = 0;
+    if (at) {
+      // centre what was copied on the spot; pasting again without moving the mouse steps aside
+      const corners = clipboard.elements.flatMap((e) => {
+        const a = ((e.rotation || 0) * Math.PI) / 180;
+        return [[0, 0], [e.width, 0], [0, e.height], [e.width, e.height]].map(([w, h]) => [e.x + w * Math.cos(a) - h * Math.sin(a), e.y + w * Math.sin(a) + h * Math.cos(a)]);
+      });
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      const spot = `${at.pageId} ${Math.round(at.x)} ${Math.round(at.y)}`;
+      clipboard.pastes = clipboard.spot === spot ? clipboard.pastes + 1 : 0;
+      clipboard.spot = spot;
+      dx = at.x - (Math.min(...xs) + Math.max(...xs)) / 2 + 24 * clipboard.pastes;
+      dy = at.y - (Math.min(...ys) + Math.max(...ys)) / 2 + 24 * clipboard.pastes;
+    } else if (clipboard.pageId === page.id) {
+      // Same page: offset each paste so copies don't hide the original. Other page: same spot.
+      dx = dy = 24 * ++clipboard.pastes;
+    }
+    const copies = regroup(clipboard.elements.map((e) => ({ ...clone(e), id: nanoid(10), x: e.x + dx, y: e.y + dy, locked: false })));
+    get().updatePage((p) => ({ ...p, elements: [...p.elements, ...copies] }), true, page.id);
+    set({ activePageId: page.id, selectedIds: copies.map((c) => c.id) });
     return true;
   },
   transferElements: (ids, toPageId, { dx, dy }, copy = false) => {

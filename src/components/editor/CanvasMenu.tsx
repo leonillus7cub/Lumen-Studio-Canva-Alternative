@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { activePage, useEditor } from "@/lib/store";
 import { LUMEN_CLIP, toast } from "@/lib/clipboard";
+import { pointOnPage } from "@/lib/pointer";
 import { openMagicEraser } from "./MagicEraser";
 
 type Item = { label: string; icon: React.ElementType; keys?: string; danger?: boolean; run: () => void };
@@ -26,7 +27,7 @@ function menuItems(at: { x: number; y: number }, addText: () => void): Item[][] 
   const sel = page.elements.filter((e) => s.selectedIds.includes(e.id));
   const paste: Item = {
     label: "Paste", icon: ClipboardPaste, keys: "Ctrl+V",
-    run: () => { if (!s.paste()) toast("Nothing copied in Lumen yet. For images and text from other apps, press Ctrl+V."); },
+    run: () => { if (!s.paste(pointOnPage(at))) toast("Nothing copied in Lumen yet. For images and text from other apps, press Ctrl+V."); },
   };
   const selectAll: Item = { label: "Select all", icon: BoxSelect, keys: "Ctrl+A", run: () => s.select(page.elements.map((e) => e.id)) };
   const addPage: Item = { label: "Add page", icon: FilePlus2, run: () => s.addPage(page.id) };

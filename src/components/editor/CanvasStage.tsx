@@ -894,11 +894,13 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     >
       <Stage
         ref={stageRef}
-        width={view ? view.w : pw * zoom}
-        height={view ? view.h : ph * zoom}
-        x={view ? -view.x : 0}
-        y={view ? -view.y : 0}
-        style={view ? { position: "absolute", left: view.x, top: view.y } : undefined}
+        // never the full size while windowed, not even for the one render before `view` is known:
+        // allocating that huge canvas froze the app for a moment on every zoom past the limit
+        width={windowed ? (view?.w ?? 1) : pw * zoom}
+        height={windowed ? (view?.h ?? 1) : ph * zoom}
+        x={windowed && view ? -view.x : 0}
+        y={windowed && view ? -view.y : 0}
+        style={windowed && view ? { position: "absolute", left: view.x, top: view.y } : undefined}
         scaleX={zoom}
         scaleY={zoom}
         onMouseDown={clickEmpty}

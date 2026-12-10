@@ -11,10 +11,11 @@ import { DesignDropZone } from "@/components/DesignFiles";
 import { saveDesign } from "@/lib/storage";
 import { exportDataUrl } from "@/lib/stageRef";
 import { useMarquee } from "./useMarquee";
+import { pointOnPage } from "@/lib/pointer";
 import type { Design, Page, TextElement } from "@/lib/types";
 import Sidebar, { addShape } from "./Sidebar";
 import { makeText } from "@/lib/elements";
-import TopBar from "./TopBar";
+import TopBar, { type SaveState } from "./TopBar";
 import PropertiesPanel from "./PropertiesPanel";
 import ContextToolbar from "./ContextToolbar";
 import CropModal from "./CropModal";
@@ -51,11 +52,16 @@ const QUICK_KEYS: Record<string, () => void> = {
 
 const CanvasStage = dynamic(() => import("./CanvasStage"), { ssr: false });
 
+/** Autosave waits for this long without any action... */
+const AUTOSAVE_IDLE_MS = 15_000;
+/** ...but saves at least this often while you keep working. */
+const AUTOSAVE_MAX_MS = 120_000;
+
 export default function Editor({ initial, onSave, sharedToken }: { initial: Design; onSave?: (d: Design) => Promise<void>; sharedToken?: string }) {
   const design = useEditor((s) => s.design);
   const dirty = useEditor((s) => s.dirty);
   const zoom = useEditor((s) => s.zoom);
-  const [saving, setSaving] = useState<"saved" | "saving" | "error">("saved");
+  const [saving, setSaving] = useState<SaveState>("saved");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -126,43 +132,88 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
     return () => window.removeEventListener("resize", fit);
   }, [fit]);
 
-  // Save straight away when leaving this design (switching tabs, going home, closing the window)
-  useEffect(() => {
-    const flush = () => {
-      const st = useEditor.getState();
-      if (!st.dirty || !st.design || st.design.id !== initial.id) return;
-      (onSave ?? saveDesign)(st.design).then(() => st.markSaved()).catch(() => {});
-    };
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
+  // Save the design now (nothing to do when there are no changes)
+  const save = useCallback(async () => {
+    const st = useEditor.getState();
+    const design = st.design;
+    if (!st.dirty || !design || design.id !== initial.id) return;
+    setSaving("saving");
+    let thumbnail = design.thumbnail;
+    try {
+      const first = pageSize(design, design.pages[0]);
+      thumbnail = exportDataUrl(design.pages[0].id, { pixelRatio: 360 / Math.max(first.width, first.height), mimeType: "image/jpeg", quality: 0.7 }) ?? thumbnail;
+    } catch {
+      /* tainted canvas: keep the old thumbnail */
+    }
+    try {
+      await (onSave ?? saveDesign)({ ...design, thumbnail });
+      // changed again while saving: those changes still need their own save
+      if (useEditor.getState().design !== design) return setSaving("unsaved");
+      st.markSaved();
+      setSaving("saved");
+    } catch (e) {
+      console.error(e);
+      setSaving("error");
+    }
   }, [initial.id, onSave]);
 
-  // Autosave (debounced)
+  // Autosave once nothing has happened for a while: any click, key or scroll starts the wait again
   useEffect(() => {
     if (!dirty || !design) return;
-    setSaving("saving");
-    const t = setTimeout(async () => {
-      try {
-        let thumbnail = design.thumbnail;
-        try {
-          thumbnail = exportDataUrl(useEditor.getState().design!.pages[0].id, { pixelRatio: 360 / Math.max(pageSize(design, design.pages[0]).width, pageSize(design, design.pages[0]).height), mimeType: "image/jpeg", quality: 0.7 }) ?? thumbnail;
-        } catch {
-          /* tainted canvas: keep the old thumbnail */
-        }
-        const latest = useEditor.getState().design!;
-        await (onSave ?? saveDesign)({ ...latest, thumbnail });
-        useEditor.getState().markSaved();
-        setSaving("saved");
-      } catch (e) {
-        console.error(e);
-        setSaving("error");
-      }
-    }, 900);
-    return () => clearTimeout(t);
-  }, [design, dirty, onSave]);
+    setSaving("unsaved");
+    let t = setTimeout(save, AUTOSAVE_IDLE_MS);
+    const wait = () => {
+      clearTimeout(t);
+      t = setTimeout(save, AUTOSAVE_IDLE_MS);
+    };
+    const events = ["pointerdown", "pointerup", "keydown", "wheel"] as const;
+    events.forEach((name) => window.addEventListener(name, wait, { capture: true, passive: true }));
+    return () => {
+      clearTimeout(t);
+      events.forEach((name) => window.removeEventListener(name, wait, { capture: true }));
+    };
+  }, [design, dirty, save]);
+
+  // ...but never go longer than this without saving while you keep working
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setInterval(save, AUTOSAVE_MAX_MS);
+    return () => clearInterval(t);
+  }, [dirty, save]);
+
+  // Save straight away on Ctrl+S, and when leaving this design (switching tabs, going home, closing the window)
+  useEffect(() => {
+    const desktopApp = navigator.userAgent.includes("Electron");
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "s") return;
+      e.preventDefault(); // not the browser's "save web page"
+      save();
+    };
+    const onHidden = () => document.visibilityState === "hidden" && save();
+    // A browser may close before the save finishes, so it asks first. The desktop app can't show that
+    // question, so it saves as soon as the mouse or focus leaves the window instead.
+    const onClose = (e: BeforeUnloadEvent) => {
+      if (!useEditor.getState().dirty) return;
+      save();
+      if (!desktopApp) e.preventDefault();
+    };
+    const leave = () => desktopApp && save();
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("beforeunload", onClose);
+    window.addEventListener("pagehide", save);
+    window.addEventListener("blur", leave);
+    document.documentElement.addEventListener("mouseleave", leave);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("beforeunload", onClose);
+      window.removeEventListener("pagehide", save);
+      window.removeEventListener("blur", leave);
+      document.documentElement.removeEventListener("mouseleave", leave);
+      save();
+    };
+  }, [save]);
 
   // Copy, cut and paste: our own elements, plus images (screenshots, files, image links) from other apps
   useEffect(() => {
@@ -194,16 +245,22 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
       const s = useEditor.getState();
       if (!s.design) return;
       const dt = e.clipboardData;
+      const at = pointOnPage(); // read now: the mouse may move while a picture is still uploading
+      // the middle of what gets pasted: under the mouse, else the middle of the page (on that page)
+      const textSpot = (d: { width: number; height: number }) => {
+        if (at) s.setActivePage(at.pageId);
+        return at ?? { x: d.width / 2, y: d.height / 2 };
+      };
       const text = dt?.getData("text/plain")?.trim() ?? "";
       if (text.startsWith(LUMEN_CLIP) || (lastCopyText && text === lastCopyText)) {
         e.preventDefault();
-        s.paste();
+        s.paste(at);
         return;
       }
       const files = Array.from(dt?.files ?? []).filter((f) => f.type.startsWith("image/"));
       if (files.length) {
         e.preventDefault();
-        for (const f of files) await pasteImageBlob(f, f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}.png`);
+        for (const [i, f] of files.entries()) await pasteImageBlob(f, f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}.png`, at && { ...at, x: at.x + i * 30, y: at.y + i * 30 });
         return;
       }
       const html = dt?.getData("text/html") ?? "";
@@ -211,13 +268,14 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
       const url = /^https?:\/\/\S+$/i.test(text) ? text : imgInHtml && /^(https?:|data:image\/)/i.test(imgInHtml) ? imgInHtml : "";
       if (url) {
         e.preventDefault();
-        await pasteImageUrl(url);
+        await pasteImageUrl(url, at);
         return;
       }
       // text copied from another app (a Canva text box, a web page…): becomes a text box on the page
       if (text) {
         e.preventDefault();
-        const d = s.pageDesign()!;
+        const spot = textSpot(s.pageDesign()!);
+        const d = useEditor.getState().pageDesign()!;
         const style = html.match(/style=["']([^"']*)["']/i)?.[1] ?? "";
         const color = style.match(/(?:^|;)\s*color:\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i)?.[1];
         const size = Number(style.match(/font-size:\s*([\d.]+)px/i)?.[1]);
@@ -226,8 +284,8 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         const lines = body.split("\n");
         const longest = Math.max(...lines.map((l) => l.length));
         const width = Math.min(d.width * 0.8, 900, Math.max(fontSize * 2, Math.round(longest * fontSize * 0.6)));
-        const id = s.addElement(makeText({ text: body, x: Math.round((d.width - width) / 2), y: Math.round(d.height / 2 - fontSize), width, height: Math.round(fontSize * 1.4 * lines.length), fontSize, ...(color ? { fill: color } : {}) }));
-        s.select([id], s.activePageId ?? undefined);
+        const id = s.addElement(makeText({ text: body, x: Math.round(spot.x - width / 2), y: Math.round(spot.y - (fontSize * 1.4 * lines.length) / 2), width, height: Math.round(fontSize * 1.4 * lines.length), fontSize, ...(color ? { fill: color } : {}) }));
+        s.select([id]);
         toast("Pasted as a text box.");
         return;
       }
@@ -240,17 +298,18 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
           for (const it of items) {
             const imgType = it.types.find((t) => t.startsWith("image/"));
             if (imgType) {
-              await pasteImageBlob(await it.getType(imgType));
+              await pasteImageBlob(await it.getType(imgType), undefined, at);
               return;
             }
             if (it.types.includes("text/plain")) {
               const t = (await (await it.getType("text/plain")).text()).trim();
               if (t && !t.startsWith(LUMEN_CLIP)) {
-                const d = s.pageDesign()!;
+                const spot = textSpot(s.pageDesign()!);
+                const d = useEditor.getState().pageDesign()!;
                 const fontSize = Math.round(d.width / 20);
                 const width = Math.min(d.width * 0.8, 900);
-                const id = s.addElement(makeText({ text: t.slice(0, 5000), x: Math.round((d.width - width) / 2), y: Math.round(d.height / 2 - fontSize), width, height: Math.round(fontSize * 1.4), fontSize }));
-                s.select([id], s.activePageId ?? undefined);
+                const id = s.addElement(makeText({ text: t.slice(0, 5000), x: Math.round(spot.x - width / 2), y: Math.round(spot.y - fontSize * 0.7), width, height: Math.round(fontSize * 1.4), fontSize }));
+                s.select([id]);
                 toast("Pasted as a text box.");
                 return;
               }
@@ -259,7 +318,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         } catch {
           /* permission denied or unsupported */
         }
-        if (!types.length || types.includes("text/plain")) if (s.paste()) return; // elements copied inside Lumen
+        if (!types.length || types.includes("text/plain")) if (s.paste(at)) return; // elements copied inside Lumen
         const other = types.filter((t) => t !== "Files");
         toast(
           other.length
@@ -271,7 +330,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
       }
       // nothing useful from other apps: paste what was copied inside Lumen
       e.preventDefault();
-      if (!s.paste()) toast("Nothing to paste. Copy an image (or a screenshot), or select something here and press Ctrl+C.");
+      if (!s.paste(at)) toast("Nothing to paste. Copy an image (or a screenshot), or select something here and press Ctrl+C.");
     };
     document.addEventListener("copy", onCopy);
     document.addEventListener("cut", onCut);
@@ -415,7 +474,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#f1f0f6]">
-      <TopBar saving={saving} onFit={fit} sharedToken={sharedToken} />
+      <TopBar saving={saving} onSave={save} onFit={fit} sharedToken={sharedToken} />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">

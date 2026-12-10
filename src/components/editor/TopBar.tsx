@@ -20,7 +20,9 @@ const evenSize = (w: number, h: number, long: number) => {
   return { W, H, scale: W / w };
 };
 
-export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved" | "saving" | "error"; onFit: () => void; sharedToken?: string }) {
+export type SaveState = "saved" | "unsaved" | "saving" | "error";
+
+export default function TopBar({ saving, onSave, onFit, sharedToken }: { saving: SaveState; onSave: () => void; onFit: () => void; sharedToken?: string }) {
   const design = useEditor((s) => s.design)!;
   const zoom = useEditor((s) => s.zoom);
   const activePageId = useEditor((s) => s.activePageId);
@@ -109,10 +111,14 @@ export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved"
       <button title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} className="rounded-md p-1.5 hover:bg-white/10 disabled:opacity-30">
         <Redo2 size={18} />
       </button>
-      <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-white/70">
-        {saving === "saving" ? <Loader2 size={13} className="animate-spin" /> : saving === "saved" ? <Check size={13} /> : null}
-        {saving === "saving" ? "Saving…" : saving === "saved" ? "Saved" : "Save failed"}
-      </span>
+      <button
+        onClick={onSave}
+        title="Saves by itself after 15 seconds without changes. Click or press Ctrl+S to save now."
+        className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs text-white/70 hover:bg-white/10"
+      >
+        {saving === "saving" ? <Loader2 size={13} className="animate-spin" /> : saving === "saved" ? <Check size={13} /> : saving === "unsaved" ? <span className="h-1.5 w-1.5 rounded-full bg-[#ffd166]" /> : null}
+        {saving === "saving" ? "Saving…" : saving === "saved" ? "Saved" : saving === "unsaved" ? "Not saved yet" : "Save failed"}
+      </button>
       <div className="flex min-w-0 flex-1 justify-center">
         <input
           value={design.name}

@@ -1,5 +1,6 @@
 "use client";
 import { exportDataUrl } from "./stageRef";
+import type { PagePoint } from "./pointer";
 
 export function toast(message: string, kind: "ok" | "error" = "ok") {
   window.dispatchEvent(new CustomEvent("lumen-toast", { detail: { message, kind } }));
@@ -44,13 +45,13 @@ export async function copyPageImage(pageId: string, name = "design"): Promise<"c
 export const LUMEN_CLIP = "lumen-studio-elements:";
 
 /** Upload a pasted image and put it on the current page (or into the selected frame). */
-export async function pasteImageBlob(blob: Blob, name = `pasted-${Date.now()}.png`) {
+export async function pasteImageBlob(blob: Blob, name = `pasted-${Date.now()}.png`, at?: PagePoint | null) {
   const [{ uploadImage }, { addImageToPage, imageSize }] = await Promise.all([import("./storage"), import("@/components/editor/helpers")]);
   try {
     toast("Adding pasted image…");
     const item = await uploadImage(blob, name);
     const { w, h } = await imageSize(item.url);
-    addImageToPage(item.url, w, h);
+    addImageToPage(item.url, w, h, at);
     toast("Image pasted onto the page.");
   } catch (e) {
     toast("Couldn't paste that image: " + (e as Error).message, "error");
@@ -58,7 +59,7 @@ export async function pasteImageBlob(blob: Blob, name = `pasted-${Date.now()}.pn
 }
 
 /** Download an image link (through our server, so exports keep working) and paste it. */
-export async function pasteImageUrl(url: string) {
+export async function pasteImageUrl(url: string, at?: PagePoint | null) {
   try {
     toast("Downloading image…");
     let blob: Blob;
@@ -69,7 +70,7 @@ export async function pasteImageUrl(url: string) {
       blob = await res.blob();
     }
     const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg");
-    await pasteImageBlob(blob, `pasted-${Date.now()}.${ext}`);
+    await pasteImageBlob(blob, `pasted-${Date.now()}.${ext}`, at);
   } catch (e) {
     toast("Couldn't paste that link: " + (e as Error).message, "error");
   }
