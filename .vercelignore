@@ -55,3 +55,6 @@ next-env.d.ts
 .claude/skills
 skills-lock.json
 .next-build
+
+# paid fonts that only belong on your own computer
+/public/fonts/private

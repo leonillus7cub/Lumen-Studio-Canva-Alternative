@@ -50,3 +50,6 @@ next-env.d.ts
 /desktop/node_modules
 /desktop/dist
 /public/download/*.exe
+
+# paid fonts: keep on this computer only, never in the repository
+/public/fonts/private/
