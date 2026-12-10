@@ -3,6 +3,10 @@ import { create } from "zustand";
 import { nanoid } from "nanoid";
 import type { Design, DesignElement, Page, ShapeElement } from "./types";
 
+export const MAX_ZOOM = 32; // 3200%
+/** Smallest width or height of an element, in page pixels. Only there so a size never becomes zero. */
+export const MIN_SIZE = 0.1;
+
 const MAX_HISTORY = 50;
 
 /** In-app clipboard for Ctrl+C / Ctrl+V of elements. */
@@ -169,7 +173,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   frameEditId: null,
   styleClip: null,
   load: (d) => set({ design: d, activePageId: d.pages[0].id, past: [], future: [], selectedIds: [], dirty: false }),
-  setZoom: (z) => set({ zoom: Math.min(4, Math.max(0.05, z)) }),
+  setZoom: (z) => set({ zoom: Math.min(MAX_ZOOM, Math.max(0.05, z)) }),
   select: (ids, pageId) =>
     set((s) => ({
       selectedIds: ids,

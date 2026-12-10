@@ -1,6 +1,6 @@
 "use client";
 import type Konva from "konva";
-import { stageHandle } from "./stageRef";
+import { onWholePage, stageHandle } from "./stageRef";
 import type { Animation, AnimationType, Page, TransitionType } from "./types";
 
 export const GENERAL_ANIMS: { type: AnimationType; label: string }[] = [
@@ -78,15 +78,17 @@ export function snapshotSlide(page: Page, width: number, height: number, scale: 
   tr?.nodes([]);
   const sprites: Sprite[] = [];
   try {
-    for (const el of page.elements) {
-      if (el.hidden) continue;
-      const node = stage.findOne<Konva.Group>("#" + el.id);
-      if (!node || !node.isVisible()) continue;
-      const r = node.getClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
-      const canvas = node.toCanvas({ pixelRatio: scale / zoom, x: r.x, y: r.y, width: r.width, height: r.height }) as HTMLCanvasElement;
-      sprites.push({ canvas, x: r.x / zoom, y: r.y / zoom, w: r.width / zoom, h: r.height / zoom, anim: el.anim });
-    }
+    onWholePage(stage, () => {
+      for (const el of page.elements) {
+        if (el.hidden) continue;
+        const node = stage.findOne<Konva.Group>("#" + el.id);
+        if (!node || !node.isVisible()) continue;
+        const r = node.getClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const canvas = node.toCanvas({ pixelRatio: scale / zoom, x: r.x, y: r.y, width: r.width, height: r.height }) as HTMLCanvasElement;
+        sprites.push({ canvas, x: r.x / zoom, y: r.y / zoom, w: r.width / zoom, h: r.height / zoom, anim: el.anim });
+      }
+    });
   } finally {
     tr?.nodes(keep);
   }

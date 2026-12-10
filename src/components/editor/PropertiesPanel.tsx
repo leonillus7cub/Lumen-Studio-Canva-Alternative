@@ -6,7 +6,7 @@ import {
   Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, Copy, Trash2, Lock, Unlock, ArrowUpToLine, ArrowDownToLine,
   ChevronUp, ChevronDown, Wand2, Loader2, Strikethrough, Replace, Crop, Eraser, Scan,
 } from "lucide-react";
-import { elementColor, pageSize, useActivePage, useEditor } from "@/lib/store";
+import { elementColor, MIN_SIZE, pageSize, useActivePage, useEditor } from "@/lib/store";
 import { SIZE_PRESETS, type ChartElement, type CornerRadius, type DesignElement, type FrameElement, type ImageElement, type ShapeElement, type SvgElement, type TableElement, type TextElement } from "@/lib/types";
 import { ChartEditor, TableEditor, DEVICE_FRAMES, FillEditor, FrameZoom, detachFrameImage, useFramePicker } from "./ElementEditors";
 import { upscaleImage, type Scale } from "@/lib/upscale";
@@ -416,9 +416,9 @@ function ElementProps({ el }: { el: DesignElement }) {
         <div className="grid grid-cols-2 gap-x-3">
           <Row label="X"><Num value={el.x} onChange={(v) => set({ x: v })} /></Row>
           <Row label="Y"><Num value={el.y} onChange={(v) => set({ y: v })} /></Row>
-          <Row label="W"><Num value={el.width} onChange={(v) => set({ width: Math.max(1, v) })} /></Row>
+          <Row label="W"><Num value={el.width} onChange={(v) => set({ width: Math.max(MIN_SIZE, v) })} /></Row>
           {el.type !== "line" && el.type !== "arrow" && el.type !== "text" && (
-            <Row label="H"><Num value={el.height} onChange={(v) => set({ height: Math.max(1, v) })} /></Row>
+            <Row label="H"><Num value={el.height} onChange={(v) => set({ height: Math.max(MIN_SIZE, v) })} /></Row>
           )}
           <Row label="Rotate"><Num value={el.rotation} onChange={(v) => set({ rotation: v })} /></Row>
         </div>

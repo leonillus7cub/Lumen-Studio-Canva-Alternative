@@ -4,12 +4,31 @@ import type Konva from "konva";
 /** Shared handles to each page's Konva stage so toolbar actions (export, thumbnails) can reach them. */
 export const stageHandle: { stages: Map<string, Konva.Stage>; zoom: number } = { stages: new Map(), zoom: 1 };
 
+/**
+ * When zoomed far in, a page's canvas only covers the part on screen. This lines the stage up with the
+ * page's top-left corner while `fn` reads it, and tells `fn` the size of the whole page at this zoom.
+ */
+export function onWholePage<T>(stage: Konva.Stage, fn: (size: { width: number; height: number }) => T): T {
+  const at = stage.position();
+  const bg = stage.findOne<Konva.Rect>(".page-bg");
+  stage.position({ x: 0, y: 0 });
+  try {
+    return fn(bg ? { width: bg.width() * stage.scaleX(), height: bg.height() * stage.scaleY() } : stage.size());
+  } finally {
+    stage.position(at);
+  }
+}
+
 export function exportDataUrl(
   pageId: string,
   opts: { pixelRatio?: number; mimeType?: string; quality?: number; transparent?: boolean; onlyIds?: string[] } = {}
 ): string | null {
   const stage = stageHandle.stages.get(pageId);
   if (!stage) return null;
+  return onWholePage(stage, (size) => stageDataUrl(stage, size, opts));
+}
+
+function stageDataUrl(stage: Konva.Stage, size: { width: number; height: number }, opts: NonNullable<Parameters<typeof exportDataUrl>[1]>) {
   const tr = stage.findOne<Konva.Transformer>("Transformer");
   const nodes = tr?.nodes() ?? [];
   tr?.nodes([]);
@@ -46,7 +65,7 @@ export function exportDataUrl(
       pixelRatio: (opts.pixelRatio ?? 1) / stageHandle.zoom,
       mimeType: opts.mimeType ?? "image/png",
       quality: opts.quality ?? 0.92,
-      ...(crop ?? {}),
+      ...(crop ?? size),
     });
   } finally {
     hidden.forEach((n) => n.show());

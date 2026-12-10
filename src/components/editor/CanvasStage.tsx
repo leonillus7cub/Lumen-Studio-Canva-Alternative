@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pushEscape } from "@/lib/useEscape";
 import { cancelPreview } from "@/lib/animate";
 import { Lock, Unlock, CopyPlus, Trash2, Ellipsis, RotateCw, Move } from "lucide-react";
@@ -7,7 +7,7 @@ import { Stage, Layer, Rect, Group, Text, TextPath, Ellipse, Line, Arrow, Path, 
 import Konva from "konva";
 import { loadPrivateFonts } from "@/lib/fonts";
 import { loadUserFonts } from "@/lib/userFonts";
-import { useEditor, pageSize } from "@/lib/store";
+import { useEditor, MIN_SIZE, pageSize } from "@/lib/store";
 import { stageHandle } from "@/lib/stageRef";
 import { SNAP, nearest, snapBox, snapLines, type Box } from "@/lib/snap";
 import { cropEdge, type Side } from "@/lib/crop";
@@ -371,7 +371,7 @@ function showGhost(node: Konva.Node, clientX: number, clientY: number) {
     const box = node.getClientRect(); // screen px relative to the stage container
     const cr = stage.container().getBoundingClientRect();
     const img = document.createElement("img");
-    img.src = node.toDataURL({ pixelRatio: 1 });
+    img.src = node.toDataURL({ pixelRatio: Math.min(1, Math.sqrt(4_000_000 / Math.max(1, box.width * box.height))) });
     Object.assign(img.style, { position: "fixed", pointerEvents: "none", zIndex: "120", opacity: "0.85", width: box.width + "px", height: box.height + "px", filter: "drop-shadow(0 6px 16px rgba(15,23,42,.25))" });
     ghost.dx = cr.left + box.x - clientX;
     ghost.dy = cr.top + box.y - clientY;
@@ -422,6 +422,36 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     stageHandle.zoom = zoom;
   }, [zoom]);
 
+  // Zoomed far in, a canvas for the whole page would be too large for the browser (or very blurry), so the
+  // stage then covers just the part on screen, plus a margin, and moves as you scroll.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const windowed = pw * zoom * ph * zoom > 12_000_000;
+  // No dependency list on purpose: any render can move the page. setView only changes when the area does.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!windowed) return setView(null);
+    const place = () => {
+      const r = pageRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const span = (offset: number, screen: number, size: number) => {
+        const from = Math.min(size - 1, Math.max(0, Math.floor((-offset - 256) / 128) * 128));
+        const to = Math.min(size, Math.ceil((screen - offset + 256) / 128) * 128);
+        return [from, Math.max(1, to - from)];
+      };
+      const [x, w] = span(r.left, window.innerWidth, pw * zoom);
+      const [y, h] = span(r.top, window.innerHeight, ph * zoom);
+      setView((v) => (v && v.x === x && v.y === y && v.w === w && v.h === h ? v : { x, y, w, h }));
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  });
+
   // Keep canvas memory in check on every device: cap the pixel density (phones/retina screens would otherwise
   // use 4× the memory) and shrink the canvases of pages that are scrolled far out of view.
   const visibleRef = useRef(true);
@@ -441,7 +471,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
   }, []);
   useEffect(() => {
     fitPixels();
-  }, [zoom, page.id, fitPixels, elements.length]);
+  }, [zoom, page.id, fitPixels, elements.length, view?.w, view?.h]);
   useEffect(() => {
     const host = stageRef.current?.container().parentElement;
     if (!host || typeof IntersectionObserver === "undefined") return;
@@ -516,7 +546,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
   /** Topmost frame under the pointer (design coordinates), ignoring `skip`. */
   const frameAtPointer = (skip?: string) => {
     const stage = stageRef.current;
-    const pos = stage?.getPointerPosition();
+    const pos = stage?.getRelativePointerPosition();
     if (!stage || !pos) return null;
     const layer = stage.getLayers()[0];
     for (const el of [...elements].reverse()) {
@@ -524,8 +554,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       const node = stage.findOne("#" + el.id);
       if (!node) continue;
       const box = node.getClientRect({ relativeTo: layer });
-      const x = pos.x / zoom;
-      const y = pos.y / zoom;
+      const { x, y } = pos;
       if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) return el as FrameElement;
     }
     return null;
@@ -595,7 +624,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       const target = useEditor.getState().design?.pages.find((p) => p.id === over.dataset.page);
       if (target && !target.locked) {
         // Dropped on another page: move it there (Alt or Ctrl copies), keeping it where it was let go
-        const src = stageRef.current!.container().getBoundingClientRect();
+        const src = pageRef.current!.getBoundingClientRect();
         const dst = over.getBoundingClientRect();
         const nx = (src.left + e.target.x() * zoom - dst.left) / zoom;
         const ny = (src.top + e.target.y() * zoom - dst.top) / zoom;
@@ -664,16 +693,17 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     const top = anchor.includes("top");
     const sideX = left || anchor.includes("right");
     const sideY = top || anchor.includes("bottom");
-    const sx = sideX ? nearest([pos.x / zoom], from.lines.xs, SNAP / zoom) : { delta: 0, line: null };
-    const sy = sideY ? nearest([pos.y / zoom], from.lines.ys, SNAP / zoom) : { delta: 0, line: null };
+    const { x: ox, y: oy } = stageRef.current!.position();
+    const sx = sideX ? nearest([(pos.x - ox) / zoom], from.lines.xs, SNAP / zoom) : { delta: 0, line: null };
+    const sy = sideY ? nearest([(pos.y - oy) / zoom], from.lines.ys, SNAP / zoom) : { delta: 0, line: null };
     const next = { x: pos.x + sx.delta * zoom, y: pos.y + sy.delta * zoom };
     let v = sx.line;
     let h = sy.line;
     // A corner that keeps the aspect ratio can only slide along the diagonal: snap one axis and derive the other.
     if (sideX && sideY && tr.keepRatio() && (v !== null || h !== null)) {
       const { box } = from;
-      const fx = (left ? box.x + box.width : box.x) * zoom; // the opposite corner stays put
-      const fy = (top ? box.y + box.height : box.y) * zoom;
+      const fx = (left ? box.x + box.width : box.x) * zoom + ox; // the opposite corner stays put
+      const fy = (top ? box.y + box.height : box.y) * zoom + oy;
       const ratio = box.height / box.width;
       if (v !== null && (h === null || Math.abs(sx.delta) <= Math.abs(sy.delta))) {
         next.y = fy + (top ? -1 : 1) * Math.abs(next.x - fx) * ratio;
@@ -696,8 +726,8 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       x: node.x(),
       y: node.y(),
       rotation: node.rotation(),
-      width: Math.max(5, el.width * sx),
-      height: el.type === "line" || el.type === "arrow" ? 0 : Math.max(5, el.height * sy),
+      width: Math.max(MIN_SIZE, el.width * sx),
+      height: el.type === "line" || el.type === "arrow" ? 0 : Math.max(MIN_SIZE, el.height * sy),
     };
     if (el.type === "text") {
       const t = el as TextElement;
@@ -770,7 +800,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     if (!stage) return;
     stage.setPointersPositions(ev.nativeEvent);
     const frame = frameAtPointer();
-    const pos = stage.getPointerPosition() ?? { x: 0, y: 0 };
+    const pos = stage.getRelativePointerPosition() ?? { x: 0, y: 0 };
     const urls: string[] = [];
     const dragged = ev.dataTransfer.getData("text/lumen-image");
     if (dragged) urls.push(dragged);
@@ -790,7 +820,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       const max = Math.min(pw, ph) * 0.5;
       const s = Math.min(1, max / Math.max(w, h));
       st.select([], page.id);
-      st.addElement(makeImage(url, w * s, h * s, { x: pos.x / zoom - (w * s) / 2 + i * 30, y: pos.y / zoom - (h * s) / 2 + i * 30 }));
+      st.addElement(makeImage(url, w * s, h * s, { x: pos.x - (w * s) / 2 + i * 30, y: pos.y - (h * s) / 2 + i * 30 }));
     }
   };
 
@@ -851,6 +881,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
 
   return (
     <div
+      ref={pageRef}
       data-page={page.id}
       className={`relative shrink-0 shadow-[0_8px_40px_rgba(15,23,42,0.18)] data-[drop-target=1]:outline data-[drop-target=1]:outline-4 data-[drop-target=1]:outline-[#7c5cff] ${page.hidden ? "opacity-40" : ""} ${isActive && !readOnly ? "outline outline-2 outline-offset-2 outline-[#7c5cff]/40" : ""}`}
       style={{ width: pw * zoom, height: ph * zoom }}
@@ -863,8 +894,11 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     >
       <Stage
         ref={stageRef}
-        width={pw * zoom}
-        height={ph * zoom}
+        width={view ? view.w : pw * zoom}
+        height={view ? view.h : ph * zoom}
+        x={view ? -view.x : 0}
+        y={view ? -view.y : 0}
+        style={view ? { position: "absolute", left: view.x, top: view.y } : undefined}
         scaleX={zoom}
         scaleY={zoom}
         onMouseDown={clickEmpty}
@@ -951,7 +985,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
               }
             }}
             rotationSnaps={[0, 45, 90, 135, 180, 225, 270, 315]}
-            boundBoxFunc={(oldB, newB) => (newB.width < 5 || newB.height < 2 ? oldB : newB)}
+            boundBoxFunc={(oldB, newB) => (newB.width < MIN_SIZE * zoom || newB.height < MIN_SIZE * zoom ? oldB : newB)}
             onTransformStart={onResizeStart}
             onTransformEnd={() => setGuides({ v: null, h: null })}
             anchorDragBoundFunc={snapAnchor}

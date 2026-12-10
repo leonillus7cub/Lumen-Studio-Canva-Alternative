@@ -2,13 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useEscape } from "@/lib/useEscape";
 import { GalleryHorizontal, LayoutGrid, Maximize2, HelpCircle, Plus, X, ChevronLeft, ChevronRight, Play, Pause, RotateCcw } from "lucide-react";
-import { pageSize, useEditor } from "@/lib/store";
+import { MAX_ZOOM, pageSize, useEditor } from "@/lib/store";
 import { drawWithTransition, pageSeconds, snapshotSlide, type Slide } from "@/lib/animate";
 import { TemplatePreview } from "./Sidebar";
 import type { Page } from "@/lib/types";
 
 const MIN = 0.1;
-const MAX = 4;
+const MAX = MAX_ZOOM;
 const toSlider = (z: number) => (Math.log(z / MIN) / Math.log(MAX / MIN)) * 100;
 const fromSlider = (v: number) => MIN * Math.pow(MAX / MIN, v / 100);
 

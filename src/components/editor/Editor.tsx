@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { usePanels } from "@/lib/panels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { activePage, pageSize, useEditor } from "@/lib/store";
+import { activePage, MAX_ZOOM, pageSize, useEditor } from "@/lib/store";
 import { copyPageImage, toast, LUMEN_CLIP, pasteImageBlob, pasteImageUrl } from "@/lib/clipboard";
 import Toast from "@/components/Toast";
 import { DesignDropZone } from "@/components/DesignFiles";
@@ -366,7 +366,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         pagesEls.find((p) => p.dataset.page === s.activePageId) ||
         pagesEls[0];
       const oldZoom = s.zoom;
-      const newZoom = Math.min(4, Math.max(0.05, oldZoom * factor));
+      const newZoom = Math.min(MAX_ZOOM, Math.max(0.05, oldZoom * factor));
       if (!area || !canvas || newZoom === oldZoom) return s.setZoom(newZoom);
       const areaRect = area.getBoundingClientRect();
       const cx = clientX ?? areaRect.left + areaRect.width / 2;
