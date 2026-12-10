@@ -4,6 +4,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Eye, Loader2, Sparkles } from "lucide-react";
+import { SharedSkeleton } from "@/components/Skeletons";
 import Editor from "@/components/editor/Editor";
 import { getSharedDesign, makeCopy, saveSharedDesign, type SharedDesign } from "@/lib/storage";
 import { useEditor } from "@/lib/store";
@@ -30,7 +31,7 @@ export default function SharePage({ params }: { params: Promise<{ token: string 
 
   const onSave = useCallback((d: Parameters<typeof saveSharedDesign>[1]) => saveSharedDesign(token, d), [token]);
 
-  if (shared === undefined) return <Center>Opening shared design…</Center>;
+  if (shared === undefined) return <SharedSkeleton />;
   if (shared === null)
     return (
       <Center>

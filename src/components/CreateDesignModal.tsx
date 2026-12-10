@@ -1,5 +1,6 @@
 "use client";
 import { toast } from "@/lib/clipboard";
+import { useEscape } from "@/lib/useEscape";
 import { useMemo, useRef, useState } from "react";
 import {
   X, Search, Sparkles, Presentation, Share2, Film, Printer, FileText, PenTool, Gem, Ruler, CloudUpload,
@@ -122,6 +123,7 @@ export default function CreateDesignModal({
     return SIZES[cat] ?? [];
   }, [cat, q]);
 
+  useEscape(open, onClose);
   if (!open) return null;
   const catLabel = q.trim() ? `Results for “${q}”` : cat === "foryou" ? "Popular sizes" : CATEGORIES.find((c) => c.key === cat)?.label;
 

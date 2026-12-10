@@ -1,6 +1,5 @@
 import { shapePathData } from "./shapes";
 import { ellipsePath, rectPath } from "./prims";
-import { ICONS } from "./iconData";
 import type { ChartElement, Gradient, SvgPart } from "./types";
 
 /** Catalog of original vector graphics for the Elements tab. All hand-built for Lumen Studio. */
@@ -291,14 +290,31 @@ export const DIVIDERS: GraphicPreset[] = [
 
 /* ---------------------------------------------------------------------- icons */
 
-export const ICON_PRESETS: GraphicPreset[] = ICONS.map(([name, d]) => ({
-  key: "i-" + name,
-  label: name.replace(/-/g, " "),
-  tags: name.replace(/-/g, " ") + " icon",
-  vbW: 24,
-  vbH: 24,
-  parts: [{ d, stroke: C, strokeWidth: 2 }],
-}));
+/** ~2000 icons: loaded only when the Elements panel opens, so the editor itself stays small. */
+export async function loadIconPresets(): Promise<GraphicPreset[]> {
+  const { ICONS } = await import("./iconData");
+  return ICONS.map(([name, d]) => ({
+    key: "i-" + name,
+    label: name.replace(/-/g, " "),
+    tags: name.replace(/-/g, " ") + " icon",
+    vbW: 24,
+    vbH: 24,
+    parts: [{ d, stroke: C, strokeWidth: 2 }],
+  }));
+}
+
+/** iOS-style filled and outline icons (Framework7 Icons), loaded on demand like the others. */
+export async function loadIosIconPresets(): Promise<GraphicPreset[]> {
+  const { IOS_ICONS } = await import("./iosIconData");
+  return IOS_ICONS.map(([name, d]) => ({
+    key: "ios-" + name,
+    label: name.replace(/_/g, " "),
+    tags: name.replace(/_/g, " ") + " ios iphone apple icon",
+    vbW: 56,
+    vbH: 56,
+    parts: [{ d, fill: C }],
+  }));
+}
 
 /* ------------------------------------------------------------------ gradients */
 

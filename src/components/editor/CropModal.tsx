@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { Check, RotateCcw, X } from "lucide-react";
 import { findElementPage, useEditor } from "@/lib/store";
 import type { ImageElement } from "@/lib/types";
@@ -25,6 +26,13 @@ export default function CropModal() {
   const boxRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ mode: string; sx: number; sy: number; r: R } | null>(null);
 
+  const close = () => {
+    useEditor.getState().setCrop(null);
+    setNat(null);
+    setRect(null);
+  };
+  useEscape(!!el && !!cropId, close);
+
   useEffect(() => {
     if (!el) return;
     const i = new Image();
@@ -38,11 +46,6 @@ export default function CropModal() {
   }, [el?.id, el?.src]);
 
   if (!el || !cropId) return null;
-  const close = () => {
-    useEditor.getState().setCrop(null);
-    setNat(null);
-    setRect(null);
-  };
   // display scale: fit image into 80vw × 70vh
   const maxW = typeof window !== "undefined" ? window.innerWidth * 0.8 : 800;
   const maxH = typeof window !== "undefined" ? window.innerHeight * 0.65 : 600;

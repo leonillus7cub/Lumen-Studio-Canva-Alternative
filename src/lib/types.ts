@@ -14,6 +14,8 @@ export interface BaseElement {
   opacity: number;
   locked?: boolean;
   hidden?: boolean;
+  /** elements sharing a groupId are selected and moved together (Ctrl+G) */
+  groupId?: string;
   flipX?: boolean;
   flipY?: boolean;
   /** entrance animation, played in Present mode and video export */
@@ -57,6 +59,8 @@ export interface TextElement extends BaseElement {
   effectColor?: string;
   /** 0-100: offset / thickness / blur, depending on the effect */
   effectIntensity?: number;
+  /** 0-100, outline effect only; unset = 100 */
+  effectOpacity?: number;
   /** -100 (smile) … 100 (arch); 0/unset = straight */
   curve?: number;
   /** display-only transform of the text */
@@ -67,12 +71,15 @@ export interface TextElement extends BaseElement {
 
 export type TextEffect = "none" | "drop" | "glow" | "echo" | "outline" | "background" | "splice" | "hollow" | "neon" | "glitch";
 
+/** One radius for every corner, or [top-left, top-right, bottom-right, bottom-left]. */
+export type CornerRadius = number | number[];
+
 export interface ShapeElement extends BaseElement {
   type: "rect" | "circle" | "triangle" | "star" | "path" | "line" | "arrow";
   fill: string;
   stroke: string;
   strokeWidth: number;
-  cornerRadius?: number;
+  cornerRadius?: CornerRadius;
   /** for type "path": which shape (triangle, polygon, star, heart, cloud, …) */
   kind?: ShapeKind;
   sides?: number;
@@ -114,6 +121,8 @@ export interface SvgPart {
   stroke?: string;
   strokeWidth?: number;
   opacity?: number;
+  /** how overlapping outlines fill; Lumen draws "evenodd" unless this says otherwise */
+  rule?: "nonzero";
 }
 
 /** Vector graphic (icon, sticker, decoration, divider) drawn from SVG path data. */
@@ -142,7 +151,7 @@ export interface ChartElement extends BaseElement {
 export interface ImageElement extends BaseElement {
   type: "image";
   src: string;
-  cornerRadius?: number;
+  cornerRadius?: CornerRadius;
   /** crop rectangle in source-image pixels */
   crop?: { x: number; y: number; width: number; height: number };
   filters?: { brightness: number; contrast: number; blur: number; grayscale: boolean };

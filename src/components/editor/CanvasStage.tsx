@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pushEscape } from "@/lib/useEscape";
 import { cancelPreview } from "@/lib/animate";
 import { Lock, Unlock, CopyPlus, Trash2, Ellipsis, RotateCw, Move } from "lucide-react";
 import { Stage, Layer, Rect, Group, Text, TextPath, Ellipse, Line, Arrow, Path, Image as KImage, Transformer } from "react-konva";
@@ -7,6 +8,8 @@ import Konva from "konva";
 import { loadPrivateFonts } from "@/lib/fonts";
 import { useEditor, pageSize } from "@/lib/store";
 import { stageHandle } from "@/lib/stageRef";
+import { SNAP, nearest, snapBox, snapLines, type Box } from "@/lib/snap";
+import { cropEdge, type Side } from "@/lib/crop";
 import { shapePathData } from "@/lib/shapes";
 import { chartPrims, coverRect, frameOf, konvaGradient, placeholderPrims, svgPrims, tablePrims } from "@/lib/prims";
 import { uploadImage } from "@/lib/storage";
@@ -230,6 +233,35 @@ export function displayText(el: TextElement) {
   return t;
 }
 
+/** Geometry of curved text. curve > 0 arches up (text on top of the circle), < 0 curves down; ±100 closes a full circle. */
+export function arcGeometry(el: TextElement, curve = el.curve ?? 0) {
+  const fs = el.fontSize;
+  if (measurer) {
+    measurer.setAttrs({
+      text: displayText(el).replace(/\n/g, " ") || " ",
+      fontFamily: el.fontFamily,
+      fontSize: fs,
+      fontStyle: el.fontStyle,
+      letterSpacing: el.letterSpacing,
+      width: undefined,
+      wrap: "none",
+    });
+  }
+  const tw = Math.max(10, measurer ? measurer.width() : el.width);
+  const theta = Math.min(Math.PI * 2 - 0.02, Math.max(0.05, (Math.abs(curve) / 100) * Math.PI * 2));
+  const half = theta / 2;
+  const up = curve > 0;
+  const r = tw / theta;
+  const sag = r * (1 - Math.cos(half));
+  const big = theta > Math.PI;
+  const outward = up ? fs * 0.85 : fs * 0.25; // glyphs stick out of the circle when the text is on top
+  const width = (big ? 2 * r : 2 * r * Math.sin(half)) + 2 * outward * (big ? 1 : Math.sin(half)) + fs * 0.2;
+  const height = fs * 1.1 + sag + (up && big ? fs * 0.85 * -Math.cos(half) : 0);
+  // centre of the circle inside a box of exactly `width` × `height` (box x is always width / 2)
+  const cy = up ? fs * 0.85 + r : fs * 0.85 - r * Math.cos(half);
+  return { r, theta, up, sag, tw, cy, width: Math.ceil(width), height: Math.ceil(height) };
+}
+
 function TextNode({ el, hidden }: { el: TextElement; hidden: boolean }) {
   const text = displayText(el);
   const k = (el.effectIntensity ?? 50) / 100;
@@ -249,19 +281,20 @@ function TextNode({ el, hidden }: { el: TextElement; hidden: boolean }) {
   const u = Math.max(1, el.fontSize * 0.06); // unit scaled to the font
   const opacity = hidden ? 0 : 1;
 
-  // curved text: a single line laid on an arc
+  // curved text: a single line laid on an arc (±100 = a full circle)
   if (el.curve && measurer) {
-    measurer.setAttrs({ ...common, text: text.replace(/\n/g, " "), width: undefined, wrap: "none" });
-    const tw = Math.max(10, measurer.width());
-    const theta = Math.max(0.05, (Math.abs(el.curve) / 100) * Math.PI * 1.6);
-    const r = tw / theta;
-    const chord = 2 * r * Math.sin(theta / 2);
-    const sag = r * (1 - Math.cos(theta / 2));
-    const x0 = w / 2 - chord / 2, x1 = w / 2 + chord / 2;
-    const up = el.curve > 0;
-    const lift = Math.max(0, (el.height - (sag + el.fontSize * 0.9)) / 2); // keep the arc centred in its box
-    const y0 = (up ? sag + el.fontSize * 0.85 : el.fontSize * 0.85) + lift;
-    const data = `M ${x0} ${y0} A ${r} ${r} 0 ${theta > Math.PI ? 1 : 0} ${up ? 1 : 0} ${x1} ${y0}`;
+    const g = arcGeometry(el);
+    const { r, theta, up } = g;
+    const half = theta / 2;
+    const lift = Math.max(0, (el.height - g.height) / 2); // keep the arc centred in its box
+    const top = el.fontSize * 0.85 + lift; // baseline height of the arc's highest point
+    // up: the circle's centre sits below the apex; down: its centre sits above the lowest point
+    const centerY = up ? top + r : top - r * Math.cos(half);
+    const cx = w / 2;
+    const sy = up ? centerY - r * Math.cos(half) : centerY + r * Math.cos(half);
+    const sx = cx - r * Math.sin(half);
+    const ex = cx + r * Math.sin(half);
+    const data = `M ${sx} ${sy} A ${r} ${r} 0 ${theta > Math.PI ? 1 : 0} ${up ? 1 : 0} ${ex} ${sy}`;
     const pathProps = { data, text: common.text, fontFamily: el.fontFamily, fontSize: el.fontSize, fontStyle: el.fontStyle, letterSpacing: el.letterSpacing, textBaseline: "alphabetic" };
     return <TextPath {...pathProps} fill={el.fill} opacity={opacity} {...fxProps(fx, el, k, ec, u)} />;
   }
@@ -289,6 +322,13 @@ function TextNode({ el, hidden }: { el: TextElement; hidden: boolean }) {
   return <>{layers}</>;
 }
 
+/** The color with transparency applied (hex, rgb() or a named color). */
+function withAlpha(color: string, alpha: number) {
+  if (alpha >= 1) return color;
+  const c = Konva.Util.colorToRGBA(color);
+  return c ? `rgba(${c.r},${c.g},${c.b},${c.a * alpha})` : color;
+}
+
 /** Konva props that turn a text node into the chosen effect (shadow / stroke / fill). */
 function fxProps(fx: string, el: TextElement, k: number, ec: string, u: number): Record<string, unknown> {
   switch (fx) {
@@ -297,7 +337,7 @@ function fxProps(fx: string, el: TextElement, k: number, ec: string, u: number):
     case "glow":
       return { shadowColor: ec, shadowBlur: u * 9 * k * 2, shadowOffset: { x: 0, y: 0 }, shadowOpacity: 1 };
     case "outline":
-      return { stroke: ec, strokeWidth: u * 1.2 * k * 2, fillAfterStrokeEnabled: false, lineJoin: "round" };
+      return { stroke: withAlpha(ec, (el.effectOpacity ?? 100) / 100), strokeWidth: u * 1.2 * k * 2, fillAfterStrokeEnabled: false, lineJoin: "round" };
     case "hollow":
       return { fill: "rgba(0,0,0,0)", stroke: el.fill, strokeWidth: Math.max(1, u * 0.7 * k * 2), lineJoin: "round" };
     case "neon":
@@ -308,8 +348,6 @@ function fxProps(fx: string, el: TextElement, k: number, ec: string, u: number):
       return {};
   }
 }
-
-const SNAP = 8;
 
 /** Page container under a screen point (the pages are separate canvases). */
 function pageAt(clientX: number, clientY: number): HTMLElement | null {
@@ -363,6 +401,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
   const [dragging, setDragging] = useState(false);
   const hoverId = useEditor((s) => s.hoverId);
   const draggingRef = useRef(false);
+  const droppedElsewhere = useRef(false);
   const frameEditId = useEditor((s) => s.frameEditId);
   const elements = page.elements;
   const pageLocked = !!page.locked;
@@ -452,15 +491,17 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     if (pageLocked) return select([], page.id);
     const st = useEditor.getState();
     // Paste copied style onto the clicked element
-    if (st.styleClip) {
+    if (st.styleClip && !("button" in e.evt && e.evt.button === 2)) {
       const target = elements.find((x) => x.id === id);
       if (target && target.type === st.styleClip.type) updateElement(id, st.styleClip.style);
       st.setStyleClip(null);
     }
     const multi = e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey;
     const cur = st.activePageId === page.id ? st.selectedIds : [];
-    if (multi) select(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id], page.id);
-    else if (!cur.includes(id)) select([id], page.id);
+    const groupId = elements.find((x) => x.id === id)?.groupId;
+    const members = groupId ? elements.filter((x) => x.groupId === groupId).map((x) => x.id) : [id];
+    if (multi) select(cur.includes(id) ? cur.filter((x) => !members.includes(x)) : [...cur, ...members.filter((x) => !cur.includes(x))], page.id);
+    else if (!cur.includes(id)) select(members, page.id);
     else if (!isActive) select(cur, page.id);
   };
 
@@ -481,6 +522,25 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     }
     return null;
   };
+
+  /** Bounds of an element on the page, ignoring shadows and borders. */
+  const nodeBox = (n: Konva.Node): Box => n.getClientRect({ relativeTo: n.getLayer()!, skipShadow: true, skipStroke: true });
+  const unionBox = (nodes: Konva.Node[]): Box => {
+    const boxes = nodes.map(nodeBox);
+    const x = Math.min(...boxes.map((r) => r.x));
+    const y = Math.min(...boxes.map((r) => r.y));
+    return { x, y, width: Math.max(...boxes.map((r) => r.x + r.width)) - x, height: Math.max(...boxes.map((r) => r.y + r.height)) - y };
+  };
+  /** Lines to stick to: the page and every element that isn't being moved. */
+  const linesWithout = (ids: string[]) => {
+    const others = elements
+      .filter((x) => !x.hidden && !ids.includes(x.id))
+      .map((x) => stageRef.current?.findOne("#" + x.id))
+      .filter((n): n is Konva.Node => !!n)
+      .map(nodeBox);
+    return snapLines(others, pw, ph);
+  };
+  const draggedIds = (id: string) => (selectedIds.includes(id) ? selectedIds : [id]);
 
   const onDragMove = (e: Konva.KonvaEventObject<DragEvent>, el: DesignElement) => {
     if (e.target !== e.currentTarget) return;
@@ -503,29 +563,14 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       setDropFrame(f ? f.id : null);
       if (f) return setGuides({ v: null, h: null });
     }
-    const node = e.target;
-    const box = node.getClientRect({ relativeTo: node.getLayer()! });
-    const cx = box.x + box.width / 2;
-    const cy = box.y + box.height / 2;
-    let v: number | null = null;
-    let h: number | null = null;
-    for (const target of [0, pw / 2, pw]) {
-      for (const edge of [box.x, cx, box.x + box.width]) {
-        if (Math.abs(edge - target) < SNAP / zoom) {
-          node.x(node.x() + (target - edge));
-          v = target;
-        }
-      }
-    }
-    for (const target of [0, ph / 2, ph]) {
-      for (const edge of [box.y, cy, box.y + box.height]) {
-        if (Math.abs(edge - target) < SNAP / zoom) {
-          node.y(node.y() + (target - edge));
-          h = target;
-        }
-      }
-    }
-    setGuides({ v, h });
+    // Several elements move as one block: only the first of them snaps, and it nudges all of them together.
+    const ids = draggedIds(el.id);
+    const moving = ids.map((id) => stageRef.current?.findOne("#" + id)).filter((n): n is Konva.Node => !!n && (n === e.target || n.isDragging()));
+    if (moving[0] !== e.target) return;
+    if (ev?.altKey) return setGuides({ v: null, h: null }); // hold Alt to place freely
+    const snap = snapBox(unionBox(moving), linesWithout(ids), SNAP / zoom);
+    moving.forEach((n) => n.position({ x: n.x() + snap.dx, y: n.y() + snap.dy }));
+    setGuides({ v: snap.v, h: snap.h });
   };
 
   const onDragEnd = (e: Konva.KonvaEventObject<DragEvent>, el: DesignElement) => {
@@ -533,6 +578,8 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
     setGuides({ v: null, h: null });
     hideGhost(true);
     e.target.opacity(el.opacity);
+    // Each dragged element ends its own drag. After a move to another page there is nothing left to do.
+    if (droppedElsewhere.current) return void e.target.position({ x: el.x, y: el.y });
     document.querySelectorAll<HTMLElement>("[data-page]").forEach((d) => (d.dataset.dropTarget = ""));
     const ev = e.evt as unknown as MouseEvent;
     const over = ev?.clientX !== undefined ? pageAt(ev.clientX, ev.clientY) : null;
@@ -544,8 +591,9 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
         const dst = over.getBoundingClientRect();
         const nx = (src.left + e.target.x() * zoom - dst.left) / zoom;
         const ny = (src.top + e.target.y() * zoom - dst.top) / zoom;
-        const ids = selectedIds.includes(el.id) ? selectedIds : [el.id];
+        const ids = draggedIds(el.id);
         const copy = ev.altKey || ev.ctrlKey || ev.metaKey;
+        droppedElsewhere.current = true;
         e.target.position({ x: el.x, y: el.y });
         useEditor.getState().transferElements(ids, target.id, { dx: nx - el.x, dy: ny - el.y }, copy);
         return;
@@ -575,19 +623,60 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       });
       return;
     }
-    const dx = e.target.x() - el.x;
-    const dy = e.target.y() - el.y;
-    const ids = selectedIds.includes(el.id) ? selectedIds : [el.id];
+    // Konva already moved every selected node, so save where each one ended up (dragStart made the undo point).
+    const ids = draggedIds(el.id);
     updatePage(
       (p) => ({
         ...p,
-        elements: p.elements.map((x) =>
-          ids.includes(x.id) ? { ...x, x: x.id === el.id ? e.target.x() : x.x + dx, y: x.id === el.id ? e.target.y() : x.y + dy } : x
-        ),
+        elements: p.elements.map((x) => {
+          const node = ids.includes(x.id) ? stageRef.current?.findOne("#" + x.id) : null;
+          return node ? { ...x, x: node.x(), y: node.y() } : x;
+        }),
       }),
-      true,
+      false,
       page.id
     );
+  };
+
+  // Resizing sticks to the same lines as dragging
+  const resizeFrom = useRef<{ box: Box; lines: { xs: number[]; ys: number[] } } | null>(null);
+  const onResizeStart = () => {
+    checkpoint();
+    const nodes = trRef.current?.nodes() ?? [];
+    const straight = nodes.length > 0 && nodes.every((n) => Math.abs(n.rotation()) < 0.5);
+    resizeFrom.current = straight ? { box: unionBox(nodes), lines: linesWithout(nodes.map((n) => n.id())) } : null;
+  };
+  /** Konva asks where the dragged resize handle may go (screen px inside the stage). */
+  const snapAnchor = (_old: { x: number; y: number }, pos: { x: number; y: number }, e: MouseEvent) => {
+    const tr = trRef.current;
+    const from = resizeFrom.current;
+    const anchor = tr?.getActiveAnchor() ?? "";
+    if (!tr || !from || anchor === "rotater" || e.altKey) return pos;
+    const left = anchor.includes("left");
+    const top = anchor.includes("top");
+    const sideX = left || anchor.includes("right");
+    const sideY = top || anchor.includes("bottom");
+    const sx = sideX ? nearest([pos.x / zoom], from.lines.xs, SNAP / zoom) : { delta: 0, line: null };
+    const sy = sideY ? nearest([pos.y / zoom], from.lines.ys, SNAP / zoom) : { delta: 0, line: null };
+    const next = { x: pos.x + sx.delta * zoom, y: pos.y + sy.delta * zoom };
+    let v = sx.line;
+    let h = sy.line;
+    // A corner that keeps the aspect ratio can only slide along the diagonal: snap one axis and derive the other.
+    if (sideX && sideY && tr.keepRatio() && (v !== null || h !== null)) {
+      const { box } = from;
+      const fx = (left ? box.x + box.width : box.x) * zoom; // the opposite corner stays put
+      const fy = (top ? box.y + box.height : box.y) * zoom;
+      const ratio = box.height / box.width;
+      if (v !== null && (h === null || Math.abs(sx.delta) <= Math.abs(sy.delta))) {
+        next.y = fy + (top ? -1 : 1) * Math.abs(next.x - fx) * ratio;
+        h = null;
+      } else {
+        next.x = fx + (left ? -1 : 1) * (Math.abs(next.y - fy) / ratio);
+        v = null;
+      }
+    }
+    setGuides({ v, h });
+    return next;
   };
 
   const onTransformEnd = (el: DesignElement, node: Konva.Node) => {
@@ -653,6 +742,10 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
   const onDouble = (el: DesignElement) => {
     if (pageLocked || el.locked) return;
     const st = useEditor.getState();
+    if (el.groupId && st.selectedIds.length > 1) {
+      select([el.id], page.id); // double-click reaches inside a group
+      if (el.type !== "text") return;
+    }
     if (el.type === "text") setEditingText(el.id);
     else if (el.type === "image") st.setCrop(el.id);
     else if (el.type === "frame") {
@@ -692,6 +785,53 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
       st.addElement(makeImage(url, w * s, h * s, { x: pos.x / zoom - (w * s) / 2 + i * 30, y: pos.y / zoom - (h * s) / 2 + i * 30 }));
     }
   };
+
+  // Drag a side of an image to crop it (the corners still resize; double-click still opens the crop window)
+  const startCrop = (e: React.PointerEvent, el: ImageElement, side: Side) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const picture = stageRef.current?.findOne<Konva.Group>("#" + el.id)?.findOne<Konva.Image>("Image")?.image() as HTMLImageElement | undefined;
+    if (!picture) return;
+    const natural = { w: picture.naturalWidth, h: picture.naturalHeight };
+    const horizontal = side === "left" || side === "right";
+    const sign = side === "right" || side === "bottom" ? 1 : -1;
+    const rad = ((el.rotation || 0) * Math.PI) / 180;
+    const [ux, uy] = horizontal ? [Math.cos(rad), Math.sin(rad)] : [-Math.sin(rad), Math.cos(rad)];
+    const startSize = horizontal ? el.width : el.height;
+    const lines = linesWithout([el.id]);
+    const sx = e.clientX;
+    const sy = e.clientY;
+    let started = false;
+    const move = (ev: PointerEvent) => {
+      if (!started) useEditor.getState().checkpoint(); // one undo step per drag, none for a plain click
+      started = true;
+      let size = startSize + (sign * ((ev.clientX - sx) * ux + (ev.clientY - sy) * uy)) / zoom;
+      if (!el.rotation && !ev.altKey) {
+        const start = horizontal ? el.x : el.y;
+        const edge = sign > 0 ? start + size : start + startSize - size;
+        const snap = nearest([edge], horizontal ? lines.xs : lines.ys, SNAP / zoom);
+        size += sign * snap.delta;
+        setGuides(horizontal ? { v: snap.line, h: null } : { v: null, h: snap.line });
+      }
+      useEditor.getState().updateElement(el.id, cropEdge(el, side, Math.max(20, size), natural) as Partial<ImageElement>, false);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      release();
+      setGuides({ v: null, h: null });
+    };
+    const release = pushEscape(() => {
+      up();
+      const { x, y, width, height, crop } = el;
+      if (started) useEditor.getState().updateElement(el.id, { x, y, width, height, crop } as Partial<ImageElement>, false);
+    });
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  const selectedImage = selectedIds.length === 1 ? (elements.find((x) => x.id === selectedIds[0] && x.type === "image") as ImageElement | undefined) : undefined;
 
   const editing = elements.find((e) => e.id === editingTextId) as TextElement | undefined;
   const clickEmpty = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -738,15 +878,10 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
               onMouseEnter={() => !readOnly && !draggingRef.current && useEditor.getState().setHover(el.id)}
               onMouseLeave={() => useEditor.getState().setHover(null)}
               onTap={(e) => onSelect(e, el.id)}
-              onDragStart={(e) => { if (e.target === e.currentTarget) { checkpoint(); draggingRef.current = true; cancelPreview(el.id); setDragging(true); } }}
+              onDragStart={(e) => { if (e.target === e.currentTarget) { if (!draggingRef.current) { checkpoint(); droppedElsewhere.current = false; } draggingRef.current = true; cancelPreview(el.id); setDragging(true); } }}
               onDragMove={(e) => onDragMove(e, el)}
               onDragEnd={(e) => { draggingRef.current = false; setDragging(false); onDragEnd(e, el); }}
               onTransformEnd={(e) => e.target === e.currentTarget && onTransformEnd(el, e.target)}
-              onContextMenu={(e) => {
-                if (el.type !== "text") return;
-                e.evt.preventDefault();
-                window.dispatchEvent(new CustomEvent("lumen-text-menu", { detail: { x: e.evt.clientX, y: e.evt.clientY } }));
-              }}
               onDblClick={() => onDouble(el)}
               onDblTap={() => onDouble(el)}
             >
@@ -792,6 +927,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
           {!readOnly && <Transformer
             ref={trRef}
             rotateEnabled={selectedIds.length > 1}
+            enabledAnchors={selectedImage ? CORNERS : ALL_ANCHORS}
             keepRatio={selectedIds.some((id) => ["image", "frame", "svg", "text"].includes(elements.find((e) => e.id === id)?.type ?? ""))}
             borderStroke="#7c5cff"
             anchorStroke="#7c5cff"
@@ -808,7 +944,9 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
             }}
             rotationSnaps={[0, 45, 90, 135, 180, 225, 270, 315]}
             boundBoxFunc={(oldB, newB) => (newB.width < 5 || newB.height < 2 ? oldB : newB)}
-            onTransformStart={() => checkpoint()}
+            onTransformStart={onResizeStart}
+            onTransformEnd={() => setGuides({ v: null, h: null })}
+            anchorDragBoundFunc={snapAnchor}
           />}
         </Layer>
       </Stage>
@@ -873,9 +1011,14 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
           const sy = e.clientY;
           const x0 = t.x;
           const y0 = t.y;
+          const lines = linesWithout([t.id]);
           const move = (ev: PointerEvent) => {
             if (mode === "move") {
-              st.updateElement(t.id, { x: x0 + (ev.clientX - sx) / zoom, y: y0 + (ev.clientY - sy) / zoom }, false);
+              const x = x0 + (ev.clientX - sx) / zoom;
+              const y = y0 + (ev.clientY - sy) / zoom;
+              const snap = !t.rotation && !ev.altKey ? snapBox({ x, y, width: t.width, height: t.height }, lines, SNAP / zoom) : { dx: 0, dy: 0, v: null, h: null };
+              setGuides({ v: snap.v, h: snap.h });
+              st.updateElement(t.id, { x: x + snap.dx, y: y + snap.dy }, false);
               return;
             }
             const px = (ev.clientX - box.left) / zoom;
@@ -900,6 +1043,7 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
             window.removeEventListener("pointerup", up);
             draggingRef.current = false;
             setDragging(false);
+            setGuides({ v: null, h: null });
           };
           window.addEventListener("pointermove", move);
           window.addEventListener("pointerup", up);
@@ -916,6 +1060,30 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
             </button>
           </>
         );
+      })()}
+      {!readOnly && isActive && !dragging && selectedImage && !selectedImage.locked && !selectedImage.hidden && !pageLocked && (() => {
+        const t = selectedImage;
+        const rad = ((t.rotation || 0) * Math.PI) / 180;
+        const at = (lx: number, ly: number) => ({
+          left: (t.x + lx * Math.cos(rad) - ly * Math.sin(rad)) * zoom,
+          top: (t.y + lx * Math.sin(rad) + ly * Math.cos(rad)) * zoom,
+        });
+        const sides: [Side, number, number][] = [["left", 0, t.height / 2], ["right", t.width, t.height / 2], ["top", t.width / 2, 0], ["bottom", t.width / 2, t.height]];
+        return sides.map(([side, lx, ly]) => {
+          const upright = side === "left" || side === "right";
+          return (
+            <button
+              key={side}
+              aria-label={`Crop from the ${side}`}
+              onPointerDown={(e) => startCrop(e, t, side)}
+              style={{ ...at(lx, ly), transform: `translate(-50%,-50%) rotate(${t.rotation || 0}deg)`, cursor: upright ? "ew-resize" : "ns-resize", touchAction: "none" }}
+              className="absolute z-10 flex h-7 w-7 items-center justify-center"
+            >
+              {/* the visible pill; the button around it is a bigger target for fingers */}
+              <span className={`block rounded-full border-[1.5px] border-[#7c5cff] bg-[#fff] ${upright ? "h-[22px] w-2" : "h-2 w-[22px]"}`} />
+            </button>
+          );
+        });
       })()}
       {editing && (
         <textarea
@@ -979,3 +1147,5 @@ export default function CanvasStage({ page, readOnly = false }: { page: Page; re
 }
 
 const EMPTY: string[] = [];
+const CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+const ALL_ANCHORS = [...CORNERS, "top-center", "bottom-center", "middle-left", "middle-right"];

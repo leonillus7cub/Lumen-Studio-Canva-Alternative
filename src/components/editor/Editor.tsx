@@ -17,6 +17,7 @@ import TopBar from "./TopBar";
 import PropertiesPanel from "./PropertiesPanel";
 import ContextToolbar from "./ContextToolbar";
 import CropModal from "./CropModal";
+import CanvasMenu from "./CanvasMenu";
 import MagicEraser from "./MagicEraser";
 import BottomBar from "./BottomBar";
 import EditorSkeleton from "./EditorSkeleton";
@@ -54,6 +55,8 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
   const dirty = useEditor((s) => s.dirty);
   const zoom = useEditor((s) => s.zoom);
   const [saving, setSaving] = useState<"saved" | "saving" | "error">("saved");
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const areaRef = useRef<HTMLDivElement>(null);
   const zoomAtRef = useRef<(factor: number, clientX?: number, clientY?: number) => void>(() => {});
 
@@ -282,7 +285,11 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        // Esc leaves the field; press it again to deselect
+        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        return;
+      }
       const s = useEditor.getState();
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") {
@@ -309,6 +316,11 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         const all = e.shiftKey || e.altKey;
         s.reorderSelected(up ? (all ? "top" : "up") : all ? "bottom" : "down");
         toast(up ? (all ? "Brought to front" : "Brought forward") : all ? "Sent to back" : "Sent backward");
+      } else if (mod && e.code === "KeyG") {
+        e.preventDefault(); // the browser's "find next" would open otherwise
+        if (e.shiftKey) {
+          if (s.ungroupSelected()) toast("Ungrouped");
+        } else if (s.groupSelected()) toast("Grouped");
       } else if (mod && e.key.toLowerCase() === "d") {
         e.preventDefault();
         s.duplicateSelected();
@@ -407,6 +419,13 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         <div className="flex min-w-0 flex-1 flex-col">
         <main
           ref={areaRef}
+          onContextMenu={(e) => {
+            // Our menu on the pages and the space around them; text fields and buttons keep the browser's own.
+            const t = e.target as HTMLElement;
+            if (t.closest("input, textarea, select, button") || (t !== e.currentTarget && !t.closest("[data-canvas-area]"))) return;
+            e.preventDefault();
+            setMenu({ x: e.clientX, y: e.clientY });
+          }}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasArea) useEditor.getState().select([]);
           }}
@@ -454,6 +473,7 @@ export default function Editor({ initial, onSave, sharedToken }: { initial: Desi
         </div>
         <PropertiesPanel />
       </div>
+      {menu && <CanvasMenu at={menu} onClose={closeMenu} addText={addCenteredText} />}
       <CropModal />
       <MagicEraser />
       <Toast />

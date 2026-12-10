@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { Cloud, CloudOff, HardDrive, LogOut, Loader2 } from "lucide-react";
 import { folderState, onFolderChange } from "@/lib/folder";
 import { getSupabase, supabaseEnabled } from "@/lib/supabase";
@@ -7,6 +8,7 @@ import { getSupabase, supabaseEnabled } from "@/lib/supabase";
 export default function AuthButton({ onChange, compact }: { onChange?: () => void; compact?: boolean }) {
   const [email, setEmail] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  useEscape(open, () => setOpen(false));
   const [form, setForm] = useState({ email: "", password: "" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");

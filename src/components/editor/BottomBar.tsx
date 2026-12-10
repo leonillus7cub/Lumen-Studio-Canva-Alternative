@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { GalleryHorizontal, LayoutGrid, Maximize2, HelpCircle, Plus, X, ChevronLeft, ChevronRight, Play, Pause, RotateCcw } from "lucide-react";
 import { pageSize, useEditor } from "@/lib/store";
 import { drawWithTransition, pageSeconds, snapshotSlide, type Slide } from "@/lib/animate";
@@ -128,6 +129,7 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 function HelpPopover({ onClose }: { onClose: () => void }) {
+  useEscape(true, onClose);
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
@@ -154,11 +156,7 @@ function HelpPopover({ onClose }: { onClose: () => void }) {
 function GridView({ onClose }: { onClose: () => void }) {
   const design = useEditor((s) => s.design)!;
   const activePageId = useEditor((s) => s.activePageId);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscape(true, onClose);
   const w = design.width >= design.height ? 260 : 180;
   return (
     <div className="fixed inset-0 z-[80] flex flex-col bg-[#f1f0f6]">

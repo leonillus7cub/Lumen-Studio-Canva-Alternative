@@ -1,25 +1,20 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import {
   Info,
   MoveHorizontal,
-  Eraser,
-  Crop, FlipHorizontal2, FlipVertical2, Paintbrush, Lock, Unlock, Copy, Trash2, Replace, Wand2, Loader2,
-  Bold, Italic, Underline, Strikethrough, CaseSensitive, List, ListOrdered, Spline, AlignLeft, AlignCenter, AlignRight, Minus, Plus, ChevronUp, ChevronDown, ArrowUpToLine, ArrowDownToLine,
+  FlipHorizontal2, FlipVertical2, Paintbrush, Lock, Unlock, Copy, Trash2, Replace,
+  Bold, Italic, Underline, Strikethrough, CaseSensitive, List, ListOrdered, Spline, Circle, AlignLeft, AlignCenter, AlignRight, Minus, Plus, ChevronUp, ChevronDown, ArrowUpToLine, ArrowDownToLine,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, Blend,
-  ImagePlus, Move, ZoomIn, ImageOff, Unlink, BarChart3, Check, CopyPlus, Sparkles, Table2, Clapperboard,
+  ImagePlus, Move, ZoomIn, ImageOff, Unlink, BarChart3, Check, CopyPlus, Sparkles, Table2, Clapperboard, Group, Ungroup,
 } from "lucide-react";
-import { useActivePage, useEditor } from "@/lib/store";
-import { type TextEffect, type ChartElement, type DesignElement, type FrameElement, type ImageElement, type ShapeElement, type SvgElement, type TableElement, type TextElement } from "@/lib/types";
+import { elementColor, useActivePage, useEditor } from "@/lib/store";
+import { type TextEffect, type ChartElement, type DesignElement, type FrameElement, type ShapeElement, type SvgElement, type TableElement, type TextElement } from "@/lib/types";
 import { cssGradient } from "@/lib/prims";
 import { ChartEditor, PageMotionEditor, TableEditor, DEVICE_FRAMES, FillEditor, FrameZoom, detachFrameImage, useFramePicker } from "./ElementEditors";
-import { uploadImage } from "@/lib/storage";
-import { upscaleImage } from "@/lib/upscale";
-import { toast } from "@/lib/clipboard";
 import { ColorInput } from "./PropertiesPanel";
-import { imageSize } from "./helpers";
-import { BgRemoverPanel } from "./BgRemover";
-import { openMagicEraser } from "./MagicEraser";
+import { arcGeometry } from "./CanvasStage";
 import FontPicker from "./FontPicker";
 import Floating from "./Floating";
 
@@ -99,11 +94,12 @@ export default function ContextToolbar() {
   }
 
   const allLocked = selected.every((e) => e.locked);
+  const multiColor = selected.map(elementColor).find((c) => c !== null);
+  const oneGroup = !!selected[0].groupId && selected.every((e) => e.groupId === selected[0].groupId);
   const set = (patch: Partial<DesignElement>, commit = true) => selected.forEach((e) => st.updateElement(e.id, patch, commit));
 
   return (
     <Bar>
-      {el?.type === "image" && <ImageTools el={el as ImageElement} />}
       {el?.type === "text" && <TextTools el={el as TextElement} />}
       {group?.type === "text" && <TextTools el={group as TextElement} />}
       {group && group.type !== "text" && <ShapeTools el={group as ShapeElement} />}
@@ -114,6 +110,22 @@ export default function ContextToolbar() {
       {el?.type === "table" && <TableTools el={el as TableElement} />}
       {el && !["image", "text", "frame", "svg", "chart", "table"].includes(el.type) && <ShapeTools el={el as ShapeElement} />}
       {selected.length > 1 && <span className="px-2 text-[13px] text-[#6b6785]">{selected.length} selected</span>}
+      {selected.length > 1 && !group && multiColor != null && (
+        <Popover title="Color of everything selected" label={<><span className="h-5 w-5 rounded-full border border-[#d6d3e4]" style={{ background: multiColor }} /> Color</>}>
+          <p className="mb-2 text-xs font-semibold text-[#4a4662]">Color for all selected</p>
+          <ColorInput value={multiColor} onChange={(v) => st.recolorSelected(v, false)} />
+        </Popover>
+      )}
+      {selected.length > 1 && !oneGroup && (
+        <TBtn title="Group (Ctrl+G)" onClick={() => st.groupSelected()}>
+          <Group size={16} /> Group
+        </TBtn>
+      )}
+      {selected.length > 1 && selected.some((e) => e.groupId) && (
+        <TBtn title="Ungroup (Ctrl+Shift+G)" onClick={() => st.ungroupSelected()}>
+          <Ungroup size={16} /> Ungroup
+        </TBtn>
+      )}
       <Sep />
       <TBtn title="Animate: entrance effect when the page plays" onClick={() => openLeftPanel("animate")} active={!!selected[0].anim}>
         <Sparkles size={16} /> {selected[0].anim ? "Animated" : "Animate"}
@@ -296,67 +308,10 @@ export function PositionPanel({ ids }: { ids: string[] }) {
   );
 }
 
-function ImageTools({ el }: { el: ImageElement }) {
-  const st = useEditor.getState();
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState<false | number>(false);
-  const replace = async (f: File) => {
-    const item = await uploadImage(f, f.name);
-    const { w, h } = await imageSize(item.url);
-    // keep the box width, fit the new aspect ratio
-    st.updateElement(el.id, { src: item.url, crop: undefined, height: el.width * (h / w) } as Partial<ImageElement>);
-  };
-  const upscale = async () => {
-    setBusy(0);
-    try {
-      const before = await imageSize(el.src);
-      const r = await upscaleImage(el.src, "4k", (p) => setBusy(p));
-      const item = await uploadImage(r.blob, "enhanced-4k.png", { listed: false });
-      const scale = r.width / before.w;
-      st.updateElement(el.id, {
-        src: item.url,
-        crop: el.crop ? { x: el.crop.x * scale, y: el.crop.y * scale, width: el.crop.width * scale, height: el.crop.height * scale } : undefined,
-      } as Partial<ImageElement>);
-      toast(`Enhanced to ${r.width} × ${r.height}${r.method === "cloud" ? "" : " on this device"}.`);
-    } catch (e) {
-      toast("Upscale failed: " + (e as Error).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      <input ref={input} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && replace(e.target.files[0])} />
-      <TBtn title="Replace image" onClick={() => input.current?.click()}>
-        <Replace size={16} /> Replace
-      </TBtn>
-      <TBtn title="Crop (or double-click the image)" onClick={() => st.setCrop(el.id)}>
-        <Crop size={16} /> Crop
-      </TBtn>
-      <TBtn title="AI enhance to 4K: restores sharp detail (runs in the cloud)" onClick={() => busy === false && upscale()}>
-        {busy !== false ? <Loader2 size={16} className="animate-spin" /> : <Wand2 size={16} />}
-        {busy !== false ? `${Math.round(busy * 100)}%` : "Enhance 4K"}
-      </TBtn>
-      <TBtn title="Magic Eraser: remove things from this picture without touching the rest" onClick={() => openMagicEraser(el.id)}>
-        <Eraser size={16} /> Magic Eraser
-      </TBtn>
-      <Popover title="Remove the background (AI or by color)" label={<><Eraser size={16} /> BG Remover</>} width={290}>
-        <BgRemoverPanel el={el} />
-      </Popover>
-      <TBtn
-        title="Black & white"
-        active={!!el.filters?.grayscale}
-        onClick={() => st.updateElement(el.id, { filters: { brightness: 0, contrast: 0, blur: 0, ...el.filters, grayscale: !el.filters?.grayscale } } as Partial<ImageElement>)}
-      >
-        B&W
-      </TBtn>
-    </>
-  );
-}
-
 function TextContextMenu() {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  useEscape(!!pos, () => setPos(null));
   const el = useEditor((s) => {
     const p = s.design?.pages.find((pg) => pg.id === s.activePageId);
     const sel = p?.elements.filter((e) => s.selectedIds.includes(e.id)) ?? [];
@@ -365,18 +320,15 @@ function TextContextMenu() {
   useEffect(() => {
     const open = (e: Event) => setPos((e as CustomEvent).detail);
     const close = (e: Event) => {
-      if (e.type === "keydown" && (e as KeyboardEvent).key !== "Escape") return;
       if (e.type === "pointerdown" && ref.current?.contains(e.target as Node)) return;
       setPos(null);
     };
     window.addEventListener("lumen-text-menu", open);
     window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", close);
     window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("lumen-text-menu", open);
       window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", close);
       window.removeEventListener("resize", close);
     };
   }, []);
@@ -497,6 +449,41 @@ const EFFECTS: { id: TextEffect; label: string; style: React.CSSProperties }[] =
 export const openEffectsPanel = () => window.dispatchEvent(new Event("lumen-open-effects"));
 
 export function EffectsPanel({ el, set }: { el: TextElement; set: (p: Partial<TextElement>, commit?: boolean) => void }) {
+  /** Set the curve and resize the box to hug the arc, keeping its centre where it was. */
+  const setCurve = (curve: number | undefined, commit = true) => {
+    if (!curve) return set({ curve: undefined, autoWidth: undefined }, commit);
+    const g = arcGeometry(el, curve);
+    const rad = ((el.rotation || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    // Point of the old box that must stay put: the circle's centre when already curved
+    // (so the text keeps sitting on the same ring), otherwise the box centre.
+    const ox = el.width / 2, nx = g.width / 2;
+    let oy = el.height / 2, ny = g.height / 2;
+    if (el.curve) {
+      const old = arcGeometry(el, el.curve);
+      oy = old.cy + Math.max(0, (el.height - old.height) / 2);
+      ny = g.cy;
+    }
+    set(
+      {
+        curve,
+        width: g.width,
+        height: g.height,
+        autoWidth: false,
+        x: el.x + ox * cos - oy * sin - (nx * cos - ny * sin),
+        y: el.y + ox * sin + oy * cos - (nx * sin + ny * cos),
+      },
+      commit,
+    );
+  };
+  // Radius of the circle the text sits on, in px: lets you match an existing ring exactly.
+  const cur = el.curve ? arcGeometry(el, el.curve) : null;
+  const setRadius = (r: number) => {
+    if (!cur || !(r > 0)) return;
+    const theta = Math.min(Math.PI * 2, cur.tw / r);
+    const mag = Math.max(1, Math.min(100, Math.round((theta / (Math.PI * 2)) * 1000) / 10));
+    setCurve(el.curve! > 0 ? mag : -mag);
+  };
   const fx = el.effect ?? "none";
   const st = useEditor.getState();
   return (
@@ -521,6 +508,12 @@ export function EffectsPanel({ el, set }: { el: TextElement; set: (p: Partial<Te
           <ColorInput value={el.effectColor || "#7c5cff"} onChange={(v) => set({ effectColor: v }, false)} />
         </>
       )}
+      {fx === "outline" && (
+        <>
+          <p className="mb-1 mt-3 text-xs font-semibold text-[#4a4662]">Opacity: {el.effectOpacity ?? 100}%</p>
+          <input type="range" min={0} max={100} value={el.effectOpacity ?? 100} onPointerDown={() => st.checkpoint()} onChange={(e) => set({ effectOpacity: Number(e.target.value) }, false)} className="w-full" />
+        </>
+      )}
       {fx !== "none" && (
         <>
           <p className="mb-1 mt-3 text-xs font-semibold text-[#4a4662]">Intensity: {el.effectIntensity ?? 50}</p>
@@ -528,26 +521,41 @@ export function EffectsPanel({ el, set }: { el: TextElement; set: (p: Partial<Te
         </>
       )}
       <p className="mb-2 mt-4 text-xs font-semibold text-[#4a4662]">Shape</p>
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => set({ curve: undefined })}
-          className={`flex w-16 flex-col items-center gap-1 text-[11px] ${!el.curve ? "text-[#5b3ff0]" : "text-[#4a4662]"}`}
-        >
-          <span className={`flex h-14 w-full items-center justify-center rounded-lg border text-lg font-bold ${!el.curve ? "border-[#7c5cff] bg-[#f1edff]" : "border-[#e7e5ef]"}`}>ABC</span>
-          None
-        </button>
-        <button
-          onClick={() => set({ curve: el.curve ? el.curve : 50 })}
-          className={`flex w-16 flex-col items-center gap-1 text-[11px] ${el.curve ? "text-[#5b3ff0]" : "text-[#4a4662]"}`}
-        >
-          <span className={`flex h-14 w-full items-center justify-center rounded-lg border ${el.curve ? "border-[#7c5cff] bg-[#f1edff]" : "border-[#e7e5ef]"}`}><Spline size={22} /></span>
-          Curve
-        </button>
+      <div className="grid grid-cols-5 gap-1.5">
+        {([
+          { label: "None", curve: undefined, node: <span className="text-lg font-bold">ABC</span> },
+          { label: "Arch up", curve: 50, node: <Spline size={22} /> },
+          { label: "Arch down", curve: -50, node: <Spline size={22} className="-scale-y-100" /> },
+          { label: "Circle up", curve: 100, node: <Circle size={22} /> },
+          { label: "Circle down", curve: -100, node: <Circle size={22} className="rotate-180" /> },
+        ] as { label: string; curve: number | undefined; node: React.ReactNode }[]).map((o) => {
+          const on = (el.curve ?? 0) === (o.curve ?? 0);
+          return (
+            <button key={o.label} onClick={() => setCurve(o.curve)} className={`flex flex-col items-center gap-1 text-center text-[11px] ${on ? "text-[#5b3ff0]" : "text-[#4a4662]"}`}>
+              <span className={`flex h-14 w-full items-center justify-center rounded-lg border ${on ? "border-[#7c5cff] bg-[#f1edff]" : "border-[#e7e5ef] hover:bg-[#f4f3f8]"}`}>{o.node}</span>
+              {o.label}
+            </button>
+          );
+        })}
       </div>
       {!!el.curve && (
         <>
-          <p className="mb-1 mt-3 text-xs font-semibold text-[#4a4662]">Curve: {el.curve}</p>
-          <input type="range" min={-100} max={100} value={el.curve} onChange={(e) => set({ curve: Number(e.target.value) || 1 }, false)} onPointerUp={() => st.checkpoint()} className="w-full" />
+          <p className="mb-1 mt-3 text-xs font-semibold text-[#4a4662]">Curve: {el.curve} <span className="font-normal text-[#8b88a0]">({el.curve > 0 ? "up" : "down"}, ±100 = full circle)</span></p>
+          <input type="range" min={-100} max={100} value={el.curve} onChange={(e) => setCurve(Number(e.target.value) || 1, false)} onPointerUp={() => st.checkpoint()} className="w-full" />
+          {cur && (
+            <label className="mt-3 flex items-center justify-between text-xs font-semibold text-[#4a4662]">
+              Radius (px)
+              <input
+                key={Math.round(cur.r)}
+                type="number"
+                min={10}
+                defaultValue={Math.round(cur.r)}
+                onBlur={(e) => setRadius(Number(e.target.value))}
+                onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                className="w-24 rounded-md border border-[#e7e5ef] bg-transparent px-2 py-1 text-right text-sm font-normal"
+              />
+            </label>
+          )}
         </>
       )}
     </div>

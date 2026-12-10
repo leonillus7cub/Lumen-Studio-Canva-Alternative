@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { Check, AlertCircle, Trash2 } from "lucide-react";
 import type { ConfirmOptions } from "@/lib/dialog";
 
@@ -22,12 +23,8 @@ function ConfirmHost() {
   useEffect(() => {
     if (!cur) return;
     okRef.current?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); cur.resolve(false); setQ((x) => x.slice(1)); }
-    };
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
   }, [cur]);
+  useEscape(!!cur, () => answer(false));
   if (!cur) return null;
   return (
     <div className="lumen-fade fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-4" onMouseDown={() => answer(false)}>

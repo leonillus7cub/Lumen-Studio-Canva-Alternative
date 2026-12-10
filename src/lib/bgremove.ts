@@ -143,13 +143,32 @@ export async function removeBackgroundAI(src: string, onProgress?: (p: number) =
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(m, 0, 0, W, H);
   ctx.globalCompositeOperation = "source-over";
+
+  // The model keeps whatever sits inside the subject, such as the hole in an "O" or a gap between two letters.
+  // When the picture has a plain background, erase those leftover pockets of background color too.
+  const bg = edgeBackground(img);
+  if (bg.share > 0.6) {
+    const im = ctx.getImageData(0, 0, W, H);
+    eraseRegions(im.data, W, H, bg.rgb, 40, 24, Math.max(6, Math.round(W * H * 0.00003)));
+    ctx.putImageData(im, 0, 0);
+  }
   onProgress?.(1);
   return { blob: await toBlob(canvas), width: W, height: H };
 }
 
 /** Most common color around the edges of the image: usually the background. */
 export async function guessBackgroundColor(src: string): Promise<string> {
-  const img = await loadImage(src);
+  return (await edgeBackground(await loadImage(src))).hex;
+}
+
+interface EdgeBg {
+  hex: string;
+  rgb: [number, number, number];
+  /** share (0..1) of the edge pixels that have this color: close to 1 means a plain background */
+  share: number;
+}
+
+function edgeBackground(img: HTMLImageElement): EdgeBg {
   const c = document.createElement("canvas");
   const k = Math.min(1, 400 / Math.max(img.naturalWidth, img.naturalHeight));
   c.width = Math.max(1, Math.round(img.naturalWidth * k));
@@ -158,8 +177,10 @@ export async function guessBackgroundColor(src: string): Promise<string> {
   ctx.drawImage(img, 0, 0, c.width, c.height);
   const d = ctx.getImageData(0, 0, c.width, c.height).data;
   const counts = new Map<number, { n: number; r: number; g: number; b: number }>();
+  let samples = 0;
   const add = (x: number, y: number) => {
     const i = (y * c.width + x) * 4;
+    samples++;
     if (d[i + 3] < 128) return;
     const key = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4);
     const e = counts.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
@@ -179,8 +200,100 @@ export async function guessBackgroundColor(src: string): Promise<string> {
   }
   let best = { n: 0, r: 255, g: 255, b: 255 };
   for (const e of counts.values()) if (e.n > best.n) best = e;
-  const hex = (v: number) => Math.round(v / Math.max(1, best.n)).toString(16).padStart(2, "0");
-  return best.n ? `#${hex(best.r)}${hex(best.g)}${hex(best.b)}` : "#ffffff";
+  const avg = (v: number) => Math.round(v / Math.max(1, best.n));
+  const hex = (v: number) => avg(v).toString(16).padStart(2, "0");
+  return {
+    hex: best.n ? `#${hex(best.r)}${hex(best.g)}${hex(best.b)}` : "#ffffff",
+    rgb: [avg(best.r), avg(best.g), avg(best.b)],
+    share: samples ? best.n / samples : 0,
+  };
+}
+
+const hexToRgb = (c: string): [number, number, number] => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+
+/**
+ * Erase every connected region of "near this color" pixels that has at least minSize pixels, wherever it is:
+ * touching the border, or fully enclosed (the hole inside an O, A, B, a ring, a badge...). Edges get a soft fade.
+ * Pixels that are already transparent are left alone.
+ */
+function eraseRegions(d: Uint8ClampedArray, W: number, H: number, rgb: [number, number, number], max: number, soft: number, minSize: number) {
+  const N = W * H;
+  const dist = (p: number) => Math.hypot(d[p * 4] - rgb[0], d[p * 4 + 1] - rgb[1], d[p * 4 + 2] - rgb[2]);
+  const near = (p: number) => d[p * 4 + 3] > 10 && dist(p) <= max;
+  const seen = new Uint8Array(N);
+  const removed = new Uint8Array(N);
+  const stack = new Int32Array(N);
+  const region = new Int32Array(N);
+  const alphaFor = (dd: number) => (dd <= max ? 0 : dd >= max + soft ? 1 : (dd - max) / soft);
+  const neighbours = (p: number, fn: (q: number) => void) => {
+    const x = p % W;
+    if (x > 0) fn(p - 1);
+    if (x < W - 1) fn(p + 1);
+    if (p >= W) fn(p - W);
+    if (p < N - W) fn(p + W);
+  };
+  for (let s = 0; s < N; s++) {
+    if (seen[s] || !near(s)) continue;
+    let sp = 0;
+    let n = 0;
+    stack[sp++] = s;
+    seen[s] = 1;
+    while (sp) {
+      const p = stack[--sp];
+      region[n++] = p;
+      neighbours(p, (q) => {
+        if (!seen[q] && near(q)) {
+          seen[q] = 1;
+          stack[sp++] = q;
+        }
+      });
+    }
+    if (n < minSize) continue;
+    for (let i = 0; i < n; i++) {
+      removed[region[i]] = 1;
+      d[region[i] * 4 + 3] = 0;
+    }
+    // soften the anti-aliased rim around the erased region
+    for (let i = 0; i < n; i++)
+      neighbours(region[i], (q) => {
+        if (removed[q] || seen[q] === 2) return;
+        seen[q] = 2;
+        d[q * 4 + 3] = Math.round(d[q * 4 + 3] * alphaFor(dist(q)));
+      });
+  }
+}
+
+/**
+ * One solid color: keeps the shape (the alpha) of the image and paints every pixel the same color.
+ * An image with no transparency (a logo on a white square) first loses its plain background, otherwise
+ * the result would just be a filled rectangle.
+ */
+export async function makeSolidColor(src: string, color: string): Promise<BgResult> {
+  const img = await loadImage(src);
+  const canvas = sourceCanvas(img);
+  const { width: W, height: H } = canvas;
+  const ctx = canvas.getContext("2d")!;
+  const im = ctx.getImageData(0, 0, W, H);
+  const d = im.data;
+  let opaque = true;
+  for (let i = 3; i < d.length; i += 4)
+    if (d[i] < 250) {
+      opaque = false;
+      break;
+    }
+  if (opaque) {
+    const bg = edgeBackground(img);
+    // 60 ≈ 14% of the largest RGB distance: catches soft shadows and compression noise around a plain background
+    eraseRegions(d, W, H, bg.rgb, 60, 30, 1);
+  }
+  const [r, g, b] = hexToRgb(color);
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = r;
+    d[i + 1] = g;
+    d[i + 2] = b;
+  }
+  ctx.putImageData(im, 0, 0);
+  return { blob: await toBlob(canvas), width: W, height: H };
 }
 
 /**

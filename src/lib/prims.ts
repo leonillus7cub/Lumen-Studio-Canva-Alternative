@@ -6,7 +6,7 @@ import type { ChartElement, FrameElement, Gradient, ShapeElement, SvgElement, Ta
  * so frames, charts and vector graphics look the same everywhere.
  */
 export type Prim =
-  | { t: "path"; d: string; fill?: string; stroke?: string; sw?: number; opacity?: number; shadow?: boolean; cap?: "round" | "butt" }
+  | { t: "path"; d: string; fill?: string; stroke?: string; sw?: number; opacity?: number; shadow?: boolean; cap?: "round" | "butt"; rule?: "nonzero" }
   | {
       t: "text";
       x: number;
@@ -317,7 +317,7 @@ export function frameOf(el: FrameElement) {
 
 export function svgPrims(el: Pick<SvgElement, "parts" | "color">): Prim[] {
   const c = (v?: string) => (v === "currentColor" ? el.color : v);
-  return el.parts.map((p) => ({ t: "path", d: p.d, fill: c(p.fill), stroke: c(p.stroke), sw: p.strokeWidth, opacity: p.opacity }));
+  return el.parts.map((p) => ({ t: "path", d: p.d, fill: c(p.fill), stroke: c(p.stroke), sw: p.strokeWidth, opacity: p.opacity, rule: p.rule }));
 }
 
 /* ---------------------------------------------------------------------- charts */

@@ -13,8 +13,10 @@ import { activePage, pageSize, useActivePage, useEditor } from "@/lib/store";
 import { TEMPLATES } from "@/lib/templates";
 import { makeChart, makeImage, makeFrame, makeShape, makeSvg, makeTable, makeText } from "@/lib/elements";
 import { tablePrims, chartPrims, coverRect, cssGradient, FRAME_PRESETS, frameGeometry, gradientLine, placeholderPrims, svgPrims, type FramePreset } from "@/lib/prims";
-import { CHART_PRESETS, DECOR, DIVIDERS, GRADIENTS, ICON_PRESETS, STICKERS, type GraphicPreset } from "@/lib/graphics";
+import { CHART_PRESETS, DECOR, DIVIDERS, GRADIENTS, loadIconPresets, loadIosIconPresets, STICKERS, type GraphicPreset } from "@/lib/graphics";
 import { SvgPrims } from "./Prims";
+import WebResults from "./WebResults";
+import { TileSkeleton } from "@/components/Skeletons";
 import { LINE_PRESETS, SHAPE_PRESETS, shapePathData } from "@/lib/shapes";
 import { deleteUpload, listUploads, uploadImage, type UploadItem } from "@/lib/storage";
 import { upscaleImage, type Scale } from "@/lib/upscale";
@@ -169,11 +171,24 @@ function TemplatesPanel() {
       pages: cur.pages.map((p) => (p.id === page.id ? { ...p, ...(cur.pages.length === 1 || (built.width === cur.width && built.height === cur.height) ? { width: undefined, height: undefined } : { width: built.width, height: built.height }), background: built.background, elements: built.elements } : p)),
     }));
   };
+  const [category, setCategory] = useState("All");
+  const categories = ["All", ...new Set(TEMPLATES.map((t) => t.category))];
   return (
     <div>
       <PanelTitle>Templates</PanelTitle>
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {categories.map((c) => (
+          <button
+            key={c}
+            onClick={() => setCategory(c)}
+            className={`rounded-full border px-2.5 py-1 text-[12px] ${category === c ? "border-[#7c5cff] bg-[#f1edff] text-[#5b3ff0]" : "border-[#e7e5ef] text-[#4a4662] hover:bg-[#f4f3f8]"}`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-3">
-        {TEMPLATES.map((t) => {
+        {TEMPLATES.filter((t) => category === "All" || t.category === category).map((t) => {
           const d = t.build();
           return (
             <button key={t.key} onClick={() => apply(t.key)} className="group text-left">
@@ -263,7 +278,7 @@ export function TemplatePreview({ d }: { d: { width: number; height: number; bac
               <g key={e.id} transform={t}>
                 {defs}
                 {e.type === "rect" ? (
-                  <rect width={e.width} height={e.height} rx={s.cornerRadius} {...p} />
+                  <rect width={e.width} height={e.height} rx={Array.isArray(s.cornerRadius) ? s.cornerRadius[0] : s.cornerRadius} {...p} />
                 ) : e.type === "circle" ? (
                   <ellipse cx={e.width / 2} cy={e.height / 2} rx={e.width / 2} ry={e.height / 2} {...p} />
                 ) : (
@@ -271,7 +286,7 @@ export function TemplatePreview({ d }: { d: { width: number; height: number; bac
                 )}
               </g>
             );
-          if (e.type === "rect") return <rect key={e.id} transform={t} width={e.width} height={e.height} rx={s.cornerRadius} {...p} />;
+          if (e.type === "rect") return <rect key={e.id} transform={t} width={e.width} height={e.height} rx={Array.isArray(s.cornerRadius) ? s.cornerRadius[0] : s.cornerRadius} {...p} />;
           if (e.type === "circle") return <ellipse key={e.id} transform={t} cx={e.width / 2} cy={e.height / 2} rx={e.width / 2} ry={e.height / 2} {...p} />;
           if (e.type === "line" || e.type === "arrow") return <line key={e.id} transform={t} x1={0} y1={0} x2={e.width} y2={0} stroke={s.stroke} strokeWidth={s.strokeWidth} />;
           if (e.type !== "image") return <path key={e.id} transform={t} d={shapePathData({ ...s, kind: s.type === "path" ? s.kind : s.type })} fillRule="evenodd" {...p} />;
@@ -350,12 +365,13 @@ export function ShapeIcon({ shape, color = "#7c5cff" }: { shape: Partial<ShapeEl
 
 const PALETTE = ["#7c5cff", "#ff5a36", "#ffd166", "#06d6a0", "#118ab2", "#1d1b33", "#ef476f", "#ffffff"];
 
-type Section = "frames" | "shapes" | "gradients" | "stickers" | "icons" | "lines" | "decor" | "charts" | "tables" | "outlines";
+type Section = "frames" | "shapes" | "gradients" | "stickers" | "icons" | "ios" | "lines" | "decor" | "charts" | "tables" | "outlines";
 const SECTIONS: { key: Section; label: string; preview: number }[] = [
   { key: "frames", label: "Frames", preview: 8 },
   { key: "shapes", label: "Shapes", preview: 8 },
   { key: "stickers", label: "Stickers", preview: 8 },
   { key: "icons", label: "Icons", preview: 12 },
+  { key: "ios", label: "iOS Icons", preview: 12 },
   { key: "gradients", label: "Gradients", preview: 8 },
   { key: "lines", label: "Lines & dividers", preview: 6 },
   { key: "decor", label: "Decorative", preview: 8 },
@@ -524,11 +540,33 @@ function ChartPreview({ c }: { c: (typeof CHART_PRESETS)[number] }) {
 
 const tile = "flex aspect-square flex-col items-center justify-center gap-1 rounded-lg bg-[#f4f3f8] p-1.5 text-[10px] text-[#4a4662] hover:bg-[#ebe8f7]";
 
+/** Icons are drawn a batch at a time: thousands of SVGs at once would freeze the panel. */
+const ICON_PAGE = 240;
+
 function ElementsPanel() {
   const [color, setColor] = useState("#7c5cff");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Section | null>(null);
   const ink = color === "#ffffff" ? "#d6d3e4" : color;
+  const [icons, setIcons] = useState<GraphicPreset[]>([]);
+  const [iosIcons, setIosIcons] = useState<GraphicPreset[]>([]);
+  const [shown, setShown] = useState(ICON_PAGE);
+  useEffect(() => {
+    loadIconPresets().then(setIcons);
+    loadIosIconPresets().then(setIosIcons);
+  }, []);
+  useEffect(() => setShown(ICON_PAGE), [q, open]);
+
+  const iconInk = color === "#ffffff" ? "#1d1b33" : color;
+  const iconTile = (g: GraphicPreset) => (
+    <button key={g.key} title={g.label} onClick={() => addGraphic(g, iconInk, "icon")} className="flex aspect-square items-center justify-center rounded-lg bg-[#f4f3f8] hover:bg-[#ebe8f7]">
+      <GraphicIcon g={g} color={iconInk} className="h-6 w-6" />
+    </button>
+  );
+  const iconTiles = (list: GraphicPreset[]) => list.filter((g) => match(q, g.tags)).map(iconTile);
+  const webQuery = open ? "" : q.trim();
+  // icon sets arrive a moment after the panel opens
+  const loadingSet = (key: Section) => !q && ((key === "icons" && !icons.length) || (key === "ios" && !iosIcons.length));
 
   const sections: Record<Section, React.ReactNode[]> = {
     frames: FRAME_PRESETS.filter((f) => match(q, f.label, f.tags, "frame photo image")).map((f) => (
@@ -556,11 +594,8 @@ function ElementsPanel() {
         {g.label}
       </button>
     )),
-    icons: ICON_PRESETS.filter((g) => match(q, g.tags)).map((g) => (
-      <button key={g.key} title={g.label} onClick={() => addGraphic(g, color === "#ffffff" ? "#1d1b33" : color, "icon")} className="flex aspect-square items-center justify-center rounded-lg bg-[#f4f3f8] hover:bg-[#ebe8f7]">
-        <GraphicIcon g={g} color={color === "#ffffff" ? "#1d1b33" : color} className="h-6 w-6" />
-      </button>
-    )),
+    icons: iconTiles(icons),
+    ios: iconTiles(iosIcons),
     gradients: GRADIENTS.filter((g) => match(q, g.label, "gradient", g.g.type)).map((g) => (
       <button key={g.key} title={g.label + " gradient"} onClick={() => addGradient(g)} className="group flex flex-col items-center gap-1 text-[10px] text-[#4a4662]">
         <span className={`aspect-square w-full ${g.shape === "circle" ? "rounded-full" : "rounded-lg"} ring-[#7c5cff] group-hover:ring-2`} style={{ background: cssGradient(g.g) }} />
@@ -632,6 +667,7 @@ function ElementsPanel() {
     shapes: "grid-cols-4",
     stickers: "grid-cols-4",
     icons: "grid-cols-6",
+    ios: "grid-cols-6",
     gradients: "grid-cols-4",
     lines: "grid-cols-3",
     decor: "grid-cols-4",
@@ -639,7 +675,7 @@ function ElementsPanel() {
     tables: "grid-cols-2",
     outlines: "grid-cols-4",
   };
-  const visible = SECTIONS.filter((sec) => (open ? sec.key === open : true)).filter((sec) => sections[sec.key].length);
+  const visible = SECTIONS.filter((sec) => (open ? sec.key === open : true)).filter((sec) => sections[sec.key].length || loadingSet(sec.key));
   const total = SECTIONS.reduce((n, sec) => n + sections[sec.key].length, 0);
 
   return (
@@ -649,7 +685,8 @@ function ElementsPanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search frames, icons, stickers, charts…"
+          placeholder="Search elements and the web…"
+          onKeyDown={(e) => e.key === "Escape" && (q ? setQ("") : e.currentTarget.blur())}
           className="w-full rounded-lg border border-[#e7e5ef] py-2 pl-9 pr-3 text-sm outline-none focus:border-[#7c5cff]"
         />
       </div>
@@ -681,10 +718,11 @@ function ElementsPanel() {
           <ChevronLeft size={14} /> All elements
         </button>
       )}
-      {!total && <p className="py-8 text-center text-xs text-[#8a86a0]">Nothing matches “{q}”. Try heart, phone, chart or star.</p>}
+      {!total && q && <p className="mb-4 text-xs text-[#8a86a0]">No built-in element matches “{q}”.</p>}
       {visible.map((sec) => {
         const items = sections[sec.key];
         const limited = !open && !q && items.length > sec.preview;
+        const paged = sec.key === "icons" || sec.key === "ios";
         return (
           <section key={sec.key} className="mb-6">
             <div className="mb-2 flex items-center justify-between">
@@ -698,12 +736,22 @@ function ElementsPanel() {
             {sec.key === "frames" && (open === "frames" || !open) && !q && (
               <p className="mb-2 text-[11px] leading-snug text-[#8a86a0]">Add a frame, then click a photo in Uploads or drag one onto it. Double-click to move the photo inside.</p>
             )}
-            <div className={`grid gap-2 ${cols[sec.key]}`}>{limited ? items.slice(0, sec.preview) : items}</div>
+            {loadingSet(sec.key) ? (
+              <TileSkeleton count={sec.preview} className={cols[sec.key]} />
+            ) : (
+              <div className={`grid gap-2 ${cols[sec.key]}`}>{limited ? items.slice(0, sec.preview) : paged ? items.slice(0, shown) : items}</div>
+            )}
+            {paged && !limited && items.length > shown && (
+              <button onClick={() => setShown(shown + ICON_PAGE)} className="mt-2 w-full rounded-md border border-[#e7e5ef] py-1.5 text-xs font-medium text-[#5b3ff0] hover:bg-[#f4f3f8]">
+                Show more icons ({items.length - shown} left)
+              </button>
+            )}
           </section>
         );
       })}
+      {webQuery.length >= 2 && <WebResults query={webQuery} renderIcon={iconTile} />}
       <p className="mt-2 text-[11px] leading-relaxed text-[#8a86a0]">
-        Quick keys: T text · R rectangle · O circle · L line · A arrow · S star · P polygon · H heart · V select. Icons by Lucide (ISC license).
+        Quick keys: T text · R rectangle · O circle · L line · A arrow · S star · P polygon · H heart · V select. Icons by Lucide (ISC license) and Framework7 Icons (MIT license).
       </p>
     </div>
   );

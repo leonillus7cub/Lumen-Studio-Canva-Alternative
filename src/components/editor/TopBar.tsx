@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { Undo2, Redo2, Download, Minus, Plus, Check, Loader2, Maximize, Users } from "lucide-react";
 import { pageSize, useEditor } from "@/lib/store";
 import { exportDataUrl } from "@/lib/stageRef";
@@ -27,6 +28,7 @@ export default function TopBar({ saving, onFit, sharedToken }: { saving: "saved"
   const canRedo = useEditor((s) => s.future.length > 0);
   const { undo, redo, setZoom, update } = useEditor.getState();
   const [exportOpen, setExportOpen] = useState(false);
+  useEscape(exportOpen, () => setExportOpen(false));
   const [format, setFormat] = useState<"png" | "jpg" | "pdf" | "video">("png");
   const [videoRes, setVideoRes] = useState<1280 | 1920>(1920);
   const [progress, setProgress] = useState<number | null>(null);

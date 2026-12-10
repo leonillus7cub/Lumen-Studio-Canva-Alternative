@@ -1,7 +1,7 @@
 "use client";
 import { create } from "zustand";
 import { nanoid } from "nanoid";
-import type { Design, DesignElement, Page } from "./types";
+import type { Design, DesignElement, Page, ShapeElement } from "./types";
 
 const MAX_HISTORY = 50;
 
@@ -45,6 +45,11 @@ interface EditorState {
   updateElement: (id: string, patch: Partial<DesignElement>, commit?: boolean) => void;
   removeSelected: () => void;
   duplicateSelected: () => void;
+  /** Ctrl+G / Ctrl+Shift+G. Both return false when there was nothing to do. */
+  groupSelected: () => boolean;
+  ungroupSelected: () => boolean;
+  /** Give every selected element that has a color this one (text, shapes, lines, icons, frames). */
+  recolorSelected: (color: string, commit?: boolean) => void;
   /** Ctrl+C: remember the selected elements (works across pages). */
   copySelected: () => number;
   /** Ctrl+V: paste remembered elements onto the active page. */
@@ -83,6 +88,44 @@ function clone<T>(d: T): T {
     if (v !== undefined) o[k] = clone(v);
   }
   return o as T;
+}
+
+/** Copies get their own group ids, so a copied group doesn't stay linked to the original. */
+function regroup(els: DesignElement[]) {
+  const ids = new Map<string, string>();
+  return els.map((e) => {
+    if (!e.groupId) return e;
+    if (!ids.has(e.groupId)) ids.set(e.groupId, nanoid(10));
+    return { ...e, groupId: ids.get(e.groupId) };
+  });
+}
+
+/** Lines, arrows and outline-only shapes are colored through their stroke. */
+const usesStroke = (e: ShapeElement) => e.type === "line" || e.type === "arrow" || (e.fill === "transparent" && e.strokeWidth > 0);
+
+/** The color an element shows (what "change color" would replace), or null if it has none. */
+export function elementColor(e: DesignElement): string | null {
+  switch (e.type) {
+    case "text": return e.fill;
+    case "svg":
+    case "frame": return e.color;
+    case "image":
+    case "chart":
+    case "table": return null;
+    default: return usesStroke(e) ? e.stroke : e.fill;
+  }
+}
+
+function recolor(e: DesignElement, color: string): DesignElement {
+  switch (e.type) {
+    case "text": return { ...e, fill: color };
+    case "svg":
+    case "frame": return { ...e, color };
+    case "image":
+    case "chart":
+    case "table": return e;
+    default: return usesStroke(e) ? { ...e, stroke: color } : { ...e, fill: color, gradient: undefined };
+  }
 }
 
 /** Size of one page: its own size, or the design default. */
@@ -197,11 +240,33 @@ export const useEditor = create<EditorState>((set, get) => ({
     const { selectedIds } = get();
     const page = activePage(get());
     if (!page || !selectedIds.length) return;
-    const copies = page.elements
-      .filter((e) => selectedIds.includes(e.id))
-      .map((e) => ({ ...clone(e), id: nanoid(10), x: e.x + 24, y: e.y + 24, locked: false }));
+    const copies = regroup(
+      page.elements
+        .filter((e) => selectedIds.includes(e.id))
+        .map((e) => ({ ...clone(e), id: nanoid(10), x: e.x + 24, y: e.y + 24, locked: false }))
+    );
     get().updatePage((p) => ({ ...p, elements: [...p.elements, ...copies] }));
     set({ selectedIds: copies.map((c) => c.id) });
+  },
+  groupSelected: () => {
+    const sel = new Set(get().selectedIds);
+    const picked = activePage(get())?.elements.filter((e) => sel.has(e.id)) ?? [];
+    if (picked.length < 2) return false;
+    if (picked[0].groupId && picked.every((e) => e.groupId === picked[0].groupId)) return false;
+    const groupId = nanoid(10);
+    get().updatePage((p) => ({ ...p, elements: p.elements.map((e) => (sel.has(e.id) ? { ...e, groupId } : e)) }));
+    return true;
+  },
+  ungroupSelected: () => {
+    const sel = new Set(get().selectedIds);
+    const groups = new Set(activePage(get())?.elements.filter((e) => sel.has(e.id) && e.groupId).map((e) => e.groupId));
+    if (!groups.size) return false;
+    get().updatePage((p) => ({ ...p, elements: p.elements.map((e) => (e.groupId && groups.has(e.groupId) ? { ...e, groupId: undefined } : e)) }));
+    return true;
+  },
+  recolorSelected: (color, commit = true) => {
+    const sel = new Set(get().selectedIds);
+    get().updatePage((p) => ({ ...p, elements: p.elements.map((e) => (sel.has(e.id) && !e.locked ? recolor(e, color) : e)) }), commit);
   },
   copySelected: () => {
     const { selectedIds, design } = get();
@@ -221,7 +286,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (!page || !clipboard?.elements.length) return false;
     // Same page: offset each paste so copies don't hide the original. Other page: same spot.
     const off = clipboard.pageId === page.id ? 24 * ++clipboard.pastes : 0;
-    const copies = clipboard.elements.map((e) => ({ ...clone(e), id: nanoid(10), x: e.x + off, y: e.y + off, locked: false }));
+    const copies = regroup(clipboard.elements.map((e) => ({ ...clone(e), id: nanoid(10), x: e.x + off, y: e.y + off, locked: false })));
     get().updatePage((p) => ({ ...p, elements: [...p.elements, ...copies] }));
     set({ selectedIds: copies.map((c) => c.id) });
     return true;
@@ -231,7 +296,8 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (!design) return;
     const moving = design.pages.flatMap((p) => p.elements.filter((e) => ids.includes(e.id)));
     if (!moving.length) return;
-    const placed = moving.map((e) => ({ ...clone(e), id: copy ? nanoid(10) : e.id, x: e.x + dx, y: e.y + dy, ...(copy ? { locked: false } : {}) }));
+    const shifted = moving.map((e) => ({ ...clone(e), id: copy ? nanoid(10) : e.id, x: e.x + dx, y: e.y + dy, ...(copy ? { locked: false } : {}) }));
+    const placed = copy ? regroup(shifted) : shifted;
     get().update((d) => ({
       ...d,
       pages: d.pages.map((p) => {
@@ -299,7 +365,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     get().update((d) => {
       const i = d.pages.findIndex((p) => p.id === pid);
       const src = d.pages[i];
-      const copy: Page = { ...clone(src), id, elements: src.elements.map((e) => ({ ...clone(e), id: nanoid(10) })) };
+      const copy: Page = { ...clone(src), id, elements: regroup(src.elements.map((e) => ({ ...clone(e), id: nanoid(10) }))) };
       const pages = [...d.pages];
       pages.splice(i + 1, 0, copy);
       return { ...d, pages };

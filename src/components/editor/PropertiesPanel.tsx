@@ -4,15 +4,18 @@ import { usePanels } from "@/lib/panels";
 import PanelHandle from "./PanelHandle";
 import {
   Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, Copy, Trash2, Lock, Unlock, ArrowUpToLine, ArrowDownToLine,
-  ChevronUp, ChevronDown, Wand2, Loader2, Strikethrough,
+  ChevronUp, ChevronDown, Wand2, Loader2, Strikethrough, Replace, Crop, Eraser, Scan,
 } from "lucide-react";
-import { pageSize, useActivePage, useEditor } from "@/lib/store";
-import { SIZE_PRESETS, type ChartElement, type DesignElement, type FrameElement, type ImageElement, type ShapeElement, type SvgElement, type TableElement, type TextElement } from "@/lib/types";
+import { elementColor, pageSize, useActivePage, useEditor } from "@/lib/store";
+import { SIZE_PRESETS, type ChartElement, type CornerRadius, type DesignElement, type FrameElement, type ImageElement, type ShapeElement, type SvgElement, type TableElement, type TextElement } from "@/lib/types";
 import { ChartEditor, TableEditor, DEVICE_FRAMES, FillEditor, FrameZoom, detachFrameImage, useFramePicker } from "./ElementEditors";
 import { upscaleImage, type Scale } from "@/lib/upscale";
 import { uploadImage } from "@/lib/storage";
 import FontPicker from "./FontPicker";
 import Floating from "./Floating";
+import { BgRemoverPanel, SolidColorPanel } from "./BgRemover";
+import { openMagicEraser } from "./MagicEraser";
+import { imageSize } from "./helpers";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -57,8 +60,8 @@ export function ColorInput({ value, onChange, allowTransparent }: { value: strin
     )
   ).slice(0, 12);
   const pick = (c: string) => {
+    useEditor.getState().checkpoint(); // remember the old color first, so Ctrl+Z brings it back
     onChange(c);
-    useEditor.getState().checkpoint();
   };
   return (
     <div ref={wrapRef} className="relative flex items-center gap-1.5">
@@ -77,6 +80,7 @@ export function ColorInput({ value, onChange, allowTransparent }: { value: strin
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={() => useEditor.getState().checkpoint()}
         className="w-20 rounded-md border border-[#e7e5ef] px-2 py-1 text-xs outline-none focus:border-[#7c5cff]"
       />
       {open && (
@@ -103,7 +107,7 @@ export function ColorInput({ value, onChange, allowTransparent }: { value: strin
                   type="color"
                   value={isTransparent ? "#ffffff" : value.length === 7 ? value : "#000000"}
                   onChange={(e) => onChange(e.target.value)}
-                  onBlur={() => useEditor.getState().checkpoint()}
+                  onClick={() => useEditor.getState().checkpoint()}
                   className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
                 />
                 Custom
@@ -245,6 +249,8 @@ const EDIT_KEYS: [string[], string][] = [
   [["Ctrl", "Z"], "Undo"],
   [["Ctrl", "Shift", "Z"], "Redo"],
   [["Ctrl", "D"], "Duplicate"],
+  [["Ctrl", "G"], "Group"],
+  [["Ctrl", "Shift", "G"], "Ungroup"],
   [["Ctrl", "]"], "Bring forward"],
   [["Ctrl", "["], "Send backward"],
   [["Ctrl", "Shift", "]"], "Bring to front"],
@@ -258,6 +264,7 @@ const EDIT_KEYS: [string[], string][] = [
   [["Arrows"], "Nudge"],
   [["Shift", "Click"], "Select more"],
   [["Double-click"], "Edit text"],
+  [["Right-click"], "More actions"],
 ];
 
 function Kbd({ children }: { children: React.ReactNode }) {
@@ -299,8 +306,20 @@ function QuickKeys() {
   );
 }
 
+const isShape = (e: DesignElement) => ["rect", "circle", "triangle", "star", "path", "line", "arrow"].includes(e.type);
+const shapeKind = (e: ShapeElement) => (e.type === "path" ? e.kind : e.type);
+
 function MultiProps({ count }: { count: number }) {
-  const { duplicateSelected, removeSelected, updatePage, selectedIds } = useEditor.getState();
+  const { duplicateSelected, removeSelected, updatePage, selectedIds, groupSelected, ungroupSelected, recolorSelected } = useEditor.getState();
+  const selected = useActivePage()!.elements.filter((e) => selectedIds.includes(e.id));
+  // All text, or all shapes: show that editor, and every change applies to the whole selection.
+  const texts = selected.every((e) => e.type === "text");
+  const shapes = selected.every(isShape);
+  // A closed shape speaks for the selection, so Fill stays available when lines are picked too.
+  const lead = selected.find((e) => e.type !== "line" && e.type !== "arrow") ?? selected[0];
+  const color = texts || shapes ? null : selected.map(elementColor).find((c) => c !== null);
+  const grouped = selected.some((e) => e.groupId);
+  const oneGroup = !!selected[0]?.groupId && selected.every((e) => e.groupId === selected[0].groupId);
   const align = (mode: "left" | "centerH" | "right" | "top" | "middle" | "bottom") =>
     updatePage((d) => {
       const sel = d.elements.filter((e) => selectedIds.includes(e.id));
@@ -324,7 +343,19 @@ function MultiProps({ count }: { count: number }) {
       };
     });
   return (
+    <>
+    {texts && <TextProps el={lead as TextElement} many />}
+    {shapes && <ShapeProps el={lead as ShapeElement} mixed={selected.some((e) => shapeKind(e as ShapeElement) !== shapeKind(lead as ShapeElement))} />}
     <Section title={`${count} elements selected`}>
+      {color != null && (
+        <Row label="Color">
+          <ColorInput value={color} onChange={(v) => recolorSelected(v, false)} />
+        </Row>
+      )}
+      <div className="mb-3 flex gap-2">
+        {!oneGroup && <button title="Ctrl+G" onClick={groupSelected} className="flex-1 rounded-md border border-[#e7e5ef] py-1.5 text-xs">Group</button>}
+        {grouped && <button title="Ctrl+Shift+G" onClick={ungroupSelected} className="flex-1 rounded-md border border-[#e7e5ef] py-1.5 text-xs">Ungroup</button>}
+      </div>
       <div className="grid grid-cols-3 gap-1.5 text-xs">
         {(["left", "centerH", "right", "top", "middle", "bottom"] as const).map((m) => (
           <button key={m} onClick={() => align(m)} className="rounded-md border border-[#e7e5ef] py-1.5 capitalize hover:border-[#7c5cff]">
@@ -337,6 +368,7 @@ function MultiProps({ count }: { count: number }) {
         <button onClick={removeSelected} className="flex-1 rounded-md border border-red-200 py-1.5 text-xs text-red-600">Delete</button>
       </div>
     </Section>
+    </>
   );
 }
 
@@ -359,7 +391,7 @@ function ElementProps({ el }: { el: DesignElement }) {
       </div>
 
       {el.type === "text" && <TextProps el={el as TextElement} />}
-      {["rect", "circle", "triangle", "star", "path", "line", "arrow"].includes(el.type) && <ShapeProps el={el as ShapeElement} />}
+      {isShape(el) && <ShapeProps el={el as ShapeElement} />}
       {el.type === "image" && <ImageProps el={el as ImageElement} />}
       {el.type === "frame" && <FrameProps el={el as FrameElement} />}
       {el.type === "svg" && (el as SvgElement).parts.some((p) => p.fill === "currentColor" || p.stroke === "currentColor") && (
@@ -398,19 +430,21 @@ function ElementProps({ el }: { el: DesignElement }) {
   );
 }
 
-function TextProps({ el }: { el: TextElement }) {
+function TextProps({ el, many }: { el: TextElement; many?: boolean }) {
   const set = (patch: Partial<TextElement>, commit = true) => useEditor.getState().updateElement(el.id, patch, commit);
   const bold = el.fontStyle.includes("bold");
   const italic = el.fontStyle.includes("italic");
   const style = (b: boolean, i: boolean) => [b && "bold", i && "italic"].filter(Boolean).join(" ") || "normal";
   return (
     <Section title="Text">
-      <textarea
-        value={el.text}
-        onChange={(e) => set({ text: e.target.value }, false)}
-        onBlur={() => useEditor.getState().checkpoint()}
-        className="mb-2 h-16 w-full resize-none rounded-md border border-[#e7e5ef] p-2 text-sm outline-none focus:border-[#7c5cff]"
-      />
+      {!many && (
+        <textarea
+          value={el.text}
+          onChange={(e) => set({ text: e.target.value }, false)}
+          onBlur={() => useEditor.getState().checkpoint()}
+          className="mb-2 h-16 w-full resize-none rounded-md border border-[#e7e5ef] p-2 text-sm outline-none focus:border-[#7c5cff]"
+        />
+      )}
       <div className="flex gap-2">
         <FontPicker value={el.fontFamily} onChange={(f) => set({ fontFamily: f })} className="min-w-0 flex-1" />
         <Num value={el.fontSize} onChange={(v) => set({ fontSize: Math.max(4, v) })} min={4} />
@@ -432,10 +466,53 @@ function TextProps({ el }: { el: TextElement }) {
   );
 }
 
-function ShapeProps({ el }: { el: ShapeElement }) {
+const CORNERS = ["Top left", "Top right", "Bottom left", "Bottom right"];
+/** Konva's order is clockwise from top-left; the inputs are laid out as they sit on the box. */
+const CORNER_INDEX = [0, 1, 3, 2];
+
+function CornerRadiusControl({ value, width, height, onChange }: { value?: CornerRadius; width: number; height: number; onChange: (v: CornerRadius, commit?: boolean) => void }) {
+  const separate = Array.isArray(value);
+  const corners = Array.isArray(value) ? value : Array<number>(4).fill(value ?? 0);
+  return (
+    <>
+      <Row label="Corner radius">
+        <div className="flex items-center gap-1">
+          {!separate && <Num value={corners[0]} min={0} onChange={(v) => onChange(Math.max(0, v))} />}
+          <Btn title={separate ? "Use one radius for all corners" : "Set each corner separately"} active={separate} onClick={() => onChange(separate ? corners[0] : corners)}>
+            <Scan size={15} />
+          </Btn>
+        </div>
+      </Row>
+      {!separate && (
+        <input
+          type="range"
+          aria-label="Corner radius for all corners"
+          min={0}
+          max={Math.round(Math.min(width, height) / 2)}
+          value={corners[0]}
+          onPointerDown={() => useEditor.getState().checkpoint()}
+          onChange={(e) => onChange(Number(e.target.value), false)}
+          className="mb-1 w-full accent-[#7c5cff]"
+        />
+      )}
+      {separate && (
+        <div className="grid grid-cols-2 gap-x-3">
+          {CORNERS.map((name, i) => (
+            <label key={name} className="py-1 text-[11px] text-[#6b6785]">
+              <span className="mb-0.5 block">{name}</span>
+              <Num value={corners[CORNER_INDEX[i]]} min={0} onChange={(v) => onChange(corners.map((c, k) => (k === CORNER_INDEX[i] ? Math.max(0, v) : c)))} />
+            </label>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ShapeProps({ el, mixed }: { el: ShapeElement; mixed?: boolean }) {
   const set = (patch: Partial<ShapeElement>, commit = true) => useEditor.getState().updateElement(el.id, patch, commit);
   const isLine = el.type === "line" || el.type === "arrow";
-  const kind = el.type === "path" ? el.kind : el.type;
+  const kind = mixed ? undefined : shapeKind(el);
   const isStar = kind === "star";
   return (
     <Section title={isLine ? "Line" : "Shape"}>
@@ -475,7 +552,7 @@ function ShapeProps({ el }: { el: ShapeElement }) {
           ))}
         </div>
       </Row>
-      {el.type === "arrow" && (
+      {kind === "arrow" && (
         <Row label="Arrow heads">
           <div className="flex gap-1">
             {[false, true].map((b) => (
@@ -490,22 +567,7 @@ function ShapeProps({ el }: { el: ShapeElement }) {
           </div>
         </Row>
       )}
-      {el.type === "rect" && (
-        <Row label="Corner radius">
-          <div className="flex items-center gap-2">
-            <input
-              type="range"
-              min={0}
-              max={Math.round(Math.min(el.width, el.height) / 2)}
-              value={el.cornerRadius ?? 0}
-              onChange={(e) => set({ cornerRadius: Number(e.target.value) }, false)}
-              onMouseUp={() => useEditor.getState().checkpoint()}
-              className="w-20 accent-[#7c5cff]"
-            />
-            <Num value={el.cornerRadius ?? 0} min={0} onChange={(v) => set({ cornerRadius: Math.max(0, v) })} />
-          </div>
-        </Row>
-      )}
+      {kind === "rect" && <CornerRadiusControl value={el.cornerRadius} width={el.width} height={el.height} onChange={(r, commit) => set({ cornerRadius: r }, commit)} />}
       {kind === "polygon" && (
         <Row label="Sides">
           <Num value={el.sides ?? 6} min={3} max={24} onChange={(v) => set({ sides: Math.min(24, Math.max(3, Math.round(v))) })} />
@@ -545,7 +607,12 @@ function ImageProps({ el }: { el: ImageElement }) {
     try {
       const r = await upscaleImage(el.src, scale, (p) => setBusy(p));
       const item = await uploadImage(r.blob, `upscaled-${scale}.png`, { listed: false });
-      set({ src: item.url });
+      let crop = el.crop;
+      if (crop) {
+        const k = r.width / (await imageSize(el.src)).w;
+        crop = { x: crop.x * k, y: crop.y * k, width: crop.width * k, height: crop.height * k };
+      }
+      set({ src: item.url, crop });
       setMsg(`Enhanced to ${r.width}×${r.height} px.`);
     } catch (e) {
       setMsg((e as Error).message);
@@ -553,8 +620,29 @@ function ImageProps({ el }: { el: ImageElement }) {
       setBusy(false);
     }
   };
+  const input = useRef<HTMLInputElement>(null);
+  const replace = async (file: File) => {
+    const item = await uploadImage(file, file.name);
+    const { w, h } = await imageSize(item.url);
+    set({ src: item.url, crop: undefined, height: el.width * (h / w) });
+  };
+  const tool = "flex flex-1 items-center justify-center gap-1.5 rounded-md border border-[#d6d3e4] bg-white py-1.5 text-xs font-semibold hover:border-[#7c5cff]";
   return (
     <>
+      <Section title="Image">
+        <input ref={input} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && replace(e.target.files[0])} />
+        <div className="flex gap-2">
+          <button className={tool} onClick={() => input.current?.click()}><Replace size={14} /> Replace</button>
+          <button className={tool} onClick={() => useEditor.getState().setCrop(el.id)}><Crop size={14} /> Crop</button>
+          <button className={tool} onClick={() => openMagicEraser(el.id)}><Eraser size={14} /> Eraser</button>
+        </div>
+      </Section>
+      <Section title="Remove background">
+        <BgRemoverPanel el={el} />
+      </Section>
+      <Section title="One solid color">
+        <SolidColorPanel el={el} />
+      </Section>
       <Section title="AI upscale">
         <p className="mb-2 text-[11px] text-[#6b6785]">Restores real detail with Real-ESRGAN, so photos look sharp, not just bigger. 4K makes the long side 3840 px. Runs in the cloud.</p>
         <div className="flex gap-2">
@@ -585,7 +673,7 @@ function ImageProps({ el }: { el: ImageElement }) {
         <Row label="Black & white">
           <input type="checkbox" checked={f.grayscale} onChange={(e) => set({ filters: { ...f, grayscale: e.target.checked } })} className="accent-[#7c5cff]" />
         </Row>
-        <Row label="Corner radius"><Num value={el.cornerRadius ?? 0} min={0} onChange={(v) => set({ cornerRadius: Math.max(0, v) })} /></Row>
+        <CornerRadiusControl value={el.cornerRadius} width={el.width} height={el.height} onChange={(r, commit) => set({ cornerRadius: r }, commit)} />
         <button onClick={() => set({ filters: undefined })} className="mt-1 text-[11px] text-[#5b3ff0] hover:underline">Reset adjustments</button>
       </Section>
     </>

@@ -10,6 +10,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { TemplatePreview } from "@/components/editor/Sidebar";
 import { deleteDesign, getDesign, listDesigns, makeCopy, saveDesign, type DesignSummary } from "@/lib/storage";
 import { TEMPLATES } from "@/lib/templates";
+import { DesignGridSkeleton } from "@/components/Skeletons";
 import { SIZE_PRESETS, normalizeDesign, type Design, type DesignInput } from "@/lib/types";
 import { uploadImage } from "@/lib/storage";
 import { makeImage } from "@/lib/elements";
@@ -132,7 +133,7 @@ export default function Home() {
           <>
           <FolderStatus onChange={refresh} />
           {designs === null ? (
-            <p className="text-sm text-[#8a86a0]">Loading…</p>
+            <DesignGridSkeleton />
           ) : (
             <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
               <button onClick={() => setModal(true)} className="flex aspect-square flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#d6d3e4] text-sm text-[#6b6785] hover:border-[#7c5cff] hover:text-[#5b3ff0]">

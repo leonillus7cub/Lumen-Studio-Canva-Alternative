@@ -15,7 +15,7 @@ export function KonvaPrims({ prims }: { prims: Prim[] }) {
             stroke={p.stroke}
             strokeWidth={p.sw ?? 0}
             opacity={p.opacity ?? 1}
-            fillRule="evenodd"
+            fillRule={p.rule ?? "evenodd"}
             lineCap={p.cap ?? "round"}
             lineJoin="round"
             shadowEnabled={!!p.shadow}
@@ -62,7 +62,7 @@ export function SvgPrims({ prims }: { prims: Prim[] }) {
             stroke={p.stroke}
             strokeWidth={p.sw}
             opacity={p.opacity}
-            fillRule="evenodd"
+            fillRule={p.rule ?? "evenodd"}
             strokeLinecap={p.cap ?? "round"}
             strokeLinejoin="round"
           />

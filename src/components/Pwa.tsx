@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { AppWindow, Check, Download, MonitorDown, X } from "lucide-react";
 
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
@@ -47,6 +48,7 @@ export function GetAppButton({ className = "" }: { className?: string }) {
   const canInstall = useSyncExternalStore(subscribe, () => !!deferred, () => false);
   const justInstalled = useSyncExternalStore(subscribe, () => installed, () => false);
   const [open, setOpen] = useState(false);
+  useEscape(open, () => setOpen(false));
   const [hide, setHide] = useState(true);
   const [hasExe, setHasExe] = useState<boolean | null>(null);
   const ref = useRef<HTMLDivElement>(null);

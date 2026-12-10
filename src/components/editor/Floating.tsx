@@ -1,5 +1,6 @@
 "use client";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useEscape } from "@/lib/useEscape";
 import { createPortal } from "react-dom";
 
 /**
@@ -41,6 +42,7 @@ export default function Floating({
       window.removeEventListener("scroll", place, true);
     };
   }, [anchor, width, placement]);
+  useEscape(true, onClose);
   if (typeof document === "undefined") return null;
   return createPortal(
     <>
